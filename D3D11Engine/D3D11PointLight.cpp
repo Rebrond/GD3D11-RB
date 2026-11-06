@@ -71,13 +71,11 @@ void D3D11PointLight::InitResources() {
     engine->CreateConstantBuffer( &cb, nullptr, sizeof( CubemapGSConstantBuffer ) );
     ViewMatricesCB.reset( cb );
 
-    // Generate worldmesh cache if we aren't a dynamically added light
-    if ( !DynamicLight ) {
-        WorldConverter::WorldMeshCollectPolyRange( LightInfo->Vob->GetPositionWorld(), LightInfo->Vob->GetLightRange(), Engine::GAPI->GetWorldSections(), WorldMeshCache );
-        WorldCacheInvalid = false;
-    } else {
-        WorldCacheInvalid = true;
-    }
+    // N1 (Kroniki memory fix): the worldmesh cache was never drawn from - DrawWorldAround
+    // binds no buffer and only uses Indices.size() against the wrapped world mesh, so it
+    // cost CPU+GPU memory and drew wrong shadow geometry. Always use the section path,
+    // the same one dynamic lights and every first draw already use.
+    WorldCacheInvalid = true;
 
     InitDone = true;
 

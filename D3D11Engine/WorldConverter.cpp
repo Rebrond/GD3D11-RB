@@ -13,6 +13,7 @@
 #include "zCModel.h"
 #include "zCMorphMesh.h"
 #include <set>
+#include <utility>
 #include "ConstantBufferStructs.h"
 #include "D3D11ConstantBuffer.h"
 #include "zCMesh.h"
@@ -53,8 +54,11 @@ void WorldConverter::WorldMeshCollectPolyRange( const float3& position, float ra
 
                     // Create new mesh-part for alphatested surfaces
                     if ( it.first.Texture && it.first.Texture->HasAlphaChannel() ) {
-                        m = new WorldMeshInfo;
-                        outMeshes[it.first] = m;
+                        WorldMeshInfo*& slot = outMeshes[it.first];
+                        if ( !slot ) {
+                            slot = new WorldMeshInfo;
+                        }
+                        m = slot;
                     } else {
                         // Just use the same mesh for opaque surfaces
                         m = opaqueMesh;
@@ -79,6 +83,7 @@ void WorldConverter::WorldMeshCollectPolyRange( const float3& position, float ra
     // Index all meshes
     for ( auto it = outMeshes.begin(); it != outMeshes.end();) {
         if ( it->second->Vertices.empty() ) {
+            delete it->second;
             it = outMeshes.erase( it );
             continue;
         }
@@ -87,7 +92,16 @@ void WorldConverter::WorldMeshCollectPolyRange( const float3& position, float ra
         std::vector<ExVertexStruct> vertices;
         IndexVertices( &it->second->Vertices[0], it->second->Vertices.size(), vertices, indices );
 
-        it->second->Vertices = vertices;
+        // VERTEX_INDEX is 16-bit. Skip this light's mesh instead of rendering
+        // triangles with wrapped indices when merged sections exceed the limit.
+        if ( vertices.size() > 65536 ) {
+            LogWarn() << "PointLight cache mesh exceeds 16-bit indices (" << vertices.size() << "), skipped";
+            delete it->second;
+            it = outMeshes.erase( it );
+            continue;
+        }
+
+        it->second->Vertices = std::move( vertices );
         it->second->Indices = indices;
 
         // Create the buffers
