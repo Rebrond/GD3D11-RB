@@ -383,6 +383,8 @@ protected:
     /** Shadowing */
     std::unique_ptr<RenderToDepthStencilBuffer> WorldShadowmap1;
     std::vector<VobInfo*> RenderedVobs;
+    /** OcclusionFix ShadowCasters: this frame's MeshVisualInfo shadow ranges are uploaded */
+    bool ShadowRangesValid = false;
 
     /** Modulate Quad Marks */
     std::vector<std::pair<zCQuadMark*, const QuadMarkInfo*>> MulQuadMarks;

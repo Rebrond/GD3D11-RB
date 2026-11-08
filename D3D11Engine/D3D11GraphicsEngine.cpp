@@ -2530,6 +2530,7 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     // Clear textures from the last frame
     RenderedVobs.clear();
+    ShadowRangesValid = false;  // OcclusionFix: set again by this frame's DrawVOBsInstanced upload
     FrameWaterSurfaces.clear();
     FrameTransparencyMeshes.clear();
     FrameTransparencyMeshesPortal.clear();
@@ -4233,14 +4234,19 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
         const std::unordered_map<zCProgMeshProto*, MeshVisualInfo*>& staticMeshVisuals =
             Engine::GAPI->GetStaticMeshVisuals();
 
-        for ( auto const& it : RenderedVobs ) {
-            if ( !it->IsIndoorVob ) {
-                //VobInstanceInfo vii;
-                //vii.world = it->WorldMatrix;
-                //static_cast<MeshVisualInfo*>(it->VisualInfo)->Instances.emplace_back( vii );
+        // OcclusionFix ShadowCasters: with this frame's shadow ranges uploaded, each visual draws its
+        // own range (visible + occlusion-hidden outdoor vobs) and no scratch instances are added.
+        const bool useShadowRanges = ShadowRangesValid;
+        if ( !useShadowRanges ) {
+            for ( auto const& it : RenderedVobs ) {
+                if ( !it->IsIndoorVob ) {
+                    //VobInstanceInfo vii;
+                    //vii.world = it->WorldMatrix;
+                    //static_cast<MeshVisualInfo*>(it->VisualInfo)->Instances.emplace_back( vii );
 
-                // We don't need vob world matrix because the data is already in buffer
-                static_cast<MeshVisualInfo*>(it->VisualInfo)->Instances.emplace_back();
+                    // We don't need vob world matrix because the data is already in buffer
+                    static_cast<MeshVisualInfo*>(it->VisualInfo)->Instances.emplace_back();
+                }
             }
         }
 
@@ -4284,7 +4290,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
 
         // Draw all vobs the player currently sees
         for ( auto const& staticMeshVisual : staticMeshVisuals ) {
-            if ( staticMeshVisual.second->Instances.empty() ) continue;
+            const UINT shadowCount = useShadowRanges ? staticMeshVisual.second->ShadowInstanceCount
+                                                     : static_cast<UINT>( staticMeshVisual.second->Instances.size() );
+            const UINT shadowStart = useShadowRanges ? staticMeshVisual.second->ShadowStartInstanceNum
+                                                     : staticMeshVisual.second->StartInstanceNum;
+            if ( shadowCount == 0 ) continue;
 
             g_windBuffer.minHeight = staticMeshVisual.second->BBox.Min.y;
             g_windBuffer.maxHeight = staticMeshVisual.second->BBox.Max.y;
@@ -4332,16 +4342,16 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
                     // Draw batch
                     DrawInstanced( mi->MeshVertexBuffer, mi->MeshIndexBuffer,
                         mi->Indices.size(), DynamicInstancingBuffer.get(),
-                        sizeof( VobInstanceInfo ), staticMeshVisual.second->Instances.size(),
-                        sizeof( ExVertexStruct ), staticMeshVisual.second->StartInstanceNum );
+                        sizeof( VobInstanceInfo ), shadowCount,
+                        sizeof( ExVertexStruct ), shadowStart );
 
-                    Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs +=
-                        staticMeshVisual.second->Instances.size();
+                    Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs += shadowCount;
                 }
             }
 
-            // Reset visual
-            if ( doReset ) staticMeshVisual.second->StartNewFrame();
+            // Reset visual (with shadow ranges nothing was added here; the original path clears
+            // its scratch instances)
+            if ( doReset && !useShadowRanges ) staticMeshVisual.second->StartNewFrame();
         }
     }
 
@@ -4489,12 +4499,14 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
     static std::vector<VobLightInfo*> lights;
     static std::vector<SkeletalVobInfo*> mobs;
 
+    bool collectedThisFrame = false;  // OcclusionFix: shadow-only vobs belong to this frame's collection
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawVOBs ||
         Engine::GAPI->GetRendererState().RendererSettings.EnableDynamicLighting ) {
         if ( !Engine::GAPI->GetRendererState().RendererSettings.FixViewFrustum ||
             (Engine::GAPI->GetRendererState().RendererSettings.FixViewFrustum &&
                 vobs.empty()) ) {
             Engine::GAPI->CollectVisibleVobs( vobs, lights, mobs );
+            collectedThisFrame = true;
         }
     }
 
@@ -4509,16 +4521,29 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawVOBs ) {
         // Create instancebuffer for this frame
         size_t ByteWidth = DynamicInstancingBuffer->GetSizeInBytes();
+        // OcclusionFix ShadowCasters: sun shadow ranges, only from a collection in this frame
+        const bool uploadShadowRanges = collectedThisFrame && Engine::GAPI->ShadowRangesBuilt();
+        // Size from what is really copied below (visible instances + this frame's shadow ranges),
+        // not only from the vob count, so the copy can never write past the buffer.
+        size_t instanceCount = vobs.size();
+        {
+            size_t copied = 0;
+            for ( auto const& staticMeshVisual : staticMeshVisuals ) {
+                copied += staticMeshVisual.second->Instances.size();
+                if ( uploadShadowRanges ) copied += staticMeshVisual.second->ShadowRangeInstances.size();
+            }
+            instanceCount = std::max( instanceCount, copied );
+        }
 
-        if ( ByteWidth < sizeof( VobInstanceInfo ) * vobs.size() ) {
+        if ( ByteWidth < sizeof( VobInstanceInfo ) * instanceCount ) {
             if ( Engine::GAPI->GetRendererState().RendererSettings.EnableDebugLog )
                 LogInfo() << "Instancing buffer too small (" << ByteWidth
-                << "), need " << sizeof( VobInstanceInfo ) * vobs.size()
+                << "), need " << sizeof( VobInstanceInfo ) * instanceCount
                 << " bytes. Recreating buffer.";
 
             // Buffer too small, recreate it
             DynamicInstancingBuffer->Init(
-                nullptr, sizeof( VobInstanceInfo ) * vobs.size(),
+                nullptr, sizeof( VobInstanceInfo ) * instanceCount,
                 D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC,
                 D3D11VertexBuffer::CA_WRITE );
 
@@ -4536,8 +4561,23 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             memcpy( data + loc * sizeof( VobInstanceInfo ), &staticMeshVisual.second->Instances[0],
                 sizeof( VobInstanceInfo ) * staticMeshVisual.second->Instances.size() );
             loc += staticMeshVisual.second->Instances.size();
+            // OcclusionFix: this visual's sun shadow range right behind its visible instances
+            std::vector<VobInstanceInfo>& shadowRange = staticMeshVisual.second->ShadowRangeInstances;
+            staticMeshVisual.second->ShadowStartInstanceNum = loc;
+            staticMeshVisual.second->ShadowInstanceCount = 0;
+            if ( !shadowRange.empty() ) {
+                if ( uploadShadowRanges ) {
+                    memcpy( data + loc * sizeof( VobInstanceInfo ), shadowRange.data(),
+                        sizeof( VobInstanceInfo ) * shadowRange.size() );
+                    staticMeshVisual.second->ShadowInstanceCount = static_cast<unsigned int>( shadowRange.size() );
+                    loc += static_cast<UINT>( shadowRange.size() );
+                }
+                shadowRange.clear();
+            }
         }
         DynamicInstancingBuffer->Unmap();
+        // The sun shadow pass of this frame draws the ranges instead of its original count
+        ShadowRangesValid = uploadShadowRanges;
 
         for ( unsigned int i = 0; i < vobs.size(); i++ ) {
             vobs[i]->VisibleInRenderPass = false;  // Reset this for the next frame
@@ -6636,6 +6676,7 @@ void D3D11GraphicsEngine::UpdateOcclusion() {
     Occlusion->BeginOcclusionPass();
 
     // Do occlusiontests for the BSP-Tree
+    Occlusion->CheckCameraCut( Engine::GAPI->GetNewRootNode() );  // OcclusionFix CameraCutDistance
     Occlusion->DoOcclusionForBSP( Engine::GAPI->GetNewRootNode() );
     
     Occlusion->EndOcclusionPass();

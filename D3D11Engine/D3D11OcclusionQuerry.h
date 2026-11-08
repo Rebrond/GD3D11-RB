@@ -26,10 +26,16 @@ public:
 
     /** Creates the occlusion-node-mesh for the specific bsp-node */
     void CreateOcclusionNodeMeshFor( BspInfo* node );
+
+    /** OcclusionFix: marks the whole tree visible if the camera jumped since the last frame */
+    void CheckCameraCut( BspInfo* root );
 private:
 
     /** Marks the entire subtree visible */
     void MarkTreeVisible( BspInfo* root, bool visible );
+
+    /** OcclusionFix CameraCutDistance / RevealSubtree: subtree visible with fresh frustum states */
+    void RefreshSubtreeVisible( BspInfo* root );
 
     void DebugVisualizeNodeMesh( MeshInfo* m, const XMFLOAT4& color );
 
@@ -38,5 +44,9 @@ private:
 
     /** Current frame */
     unsigned int FrameID;
+
+    /** OcclusionFix CameraCutDistance */
+    XMFLOAT3 LastCameraPosition;
+    bool HasLastCameraPosition;
 };
 

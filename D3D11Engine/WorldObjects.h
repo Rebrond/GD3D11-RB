@@ -203,6 +203,14 @@ struct MeshVisualInfo : public BaseVisualInfo {
     //zCProgMeshProto* Visual;
     std::vector<VobInstanceInfo> Instances;
     unsigned int StartInstanceNum;
+    // OcclusionFix ShadowCasters (only with occlusion culling on): the sun shadow casters of this
+    // visual = its visible outdoor vobs + its occlusion-hidden outdoor vobs, as one contiguous range
+    // uploaded behind Instances (ShadowStartInstanceNum, ShadowInstanceCount). The sun shadow pass
+    // draws this range instead of the original "outdoor count from StartInstanceNum". The vector is
+    // emptied by the upload in DrawVOBsInstanced.
+    std::vector<VobInstanceInfo> ShadowRangeInstances;
+    unsigned int ShadowStartInstanceNum = 0;
+    unsigned int ShadowInstanceCount = 0;
 
     /** Full mesh of this */
     MeshInfo* FullMesh;
@@ -261,6 +269,7 @@ struct VobInfo : public BaseVobInfo {
         VobConstantBuffer = nullptr;
         IsIndoorVob = false;
         VisibleInRenderPass = false;
+        ShadowOnlyCandidate = false;
         VobSection = nullptr;
     }
 
@@ -283,6 +292,10 @@ struct VobInfo : public BaseVobInfo {
 
     /** Flag to see if this vob was drawn in the current render pass. Used to collect the same vob only once. */
     bool VisibleInRenderPass;
+
+    /** OcclusionFix ShadowCasters: already listed as a shadow-only candidate in this collection
+        (dedupe; reset when the collection finishes) */
+    bool ShadowOnlyCandidate;
 
     /** Section this vob is in */
     WorldMeshSectionInfo* VobSection;

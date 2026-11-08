@@ -30,6 +30,9 @@ struct BspInfo {
         OcclusionInfo.QueryID = -1;
         OcclusionInfo.QueryInProgress = false;
         OcclusionInfo.LastCameraClipType = ZTCAM_CLIPTYPE_OUT;
+        OcclusionInfo.InvisibleResults = 0;
+        OcclusionInfo.QueryIssuedFrame = 0;
+        OcclusionInfo.DiscardResultsBefore = 0;
 
         OcclusionInfo.NodeMesh = nullptr;
     }
@@ -62,6 +65,9 @@ struct BspInfo {
         int QueryID;
         bool VisibleLastFrame;
         bool QueryInProgress;
+        unsigned char InvisibleResults; // OcclusionFix HideAfter: "0 pixels" results in a row
+        unsigned int QueryIssuedFrame;  // OcclusionFix: frame the current query was issued in
+        unsigned int DiscardResultsBefore; // OcclusionFix: results of queries issued before this frame are stale (camera cut / reveal)
     } OcclusionInfo;
 
     // Original bsp-node
@@ -489,6 +495,10 @@ public:
     /** Collects vobs using gothics BSP-Tree */
     void CollectVisibleVobs( std::vector<VobInfo*>& vobs, std::vector<VobLightInfo*>& lights, std::vector<SkeletalVobInfo*>& mobs );
 
+    /** OcclusionFix ShadowCasters: true if the last CollectVisibleVobs filled
+        MeshVisualInfo::ShadowRangeInstances (occlusion culling and ShadowCasters on) */
+    bool ShadowRangesBuilt() const { return ShadowRangesBuiltFlag; }
+
     /** Collects visible sections from the current camera perspective */
     void CollectVisibleSections( std::vector<WorldMeshSectionInfo*>& sections );
 
@@ -717,6 +727,15 @@ private:
 
     /** Recursive helper function to draw collect the vobs */
     void CollectVisibleVobsHelper( BspInfo* base, zTBBox3D boxCell, int clipFlags, std::vector<VobInfo*>& vobs, std::vector<VobLightInfo*>& lights, std::vector<SkeletalVobInfo*>& mobs );
+
+    /** OcclusionFix ShadowCasters: walks an occlusion-hidden subtree (frustum and distance culled
+        as in the main collection) and adds its outdoor vobs to ShadowOnlyVobs */
+    void CollectShadowOnlyVobsHelper( BspInfo* base, int clipFlags );
+    /** Drops candidates that were collected as visible elsewhere and builds the sun shadow ranges
+        (visible outdoor vobs + remaining candidates) */
+    void FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible );
+    std::vector<VobInfo*> ShadowOnlyVobs;
+    bool ShadowRangesBuiltFlag = false;
 
     /** Applys the suppressed textures */
     void ApplySuppressedSectionTextures();

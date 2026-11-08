@@ -2,6 +2,7 @@
 #include <string>
 #include <sstream>
 #include "pch.h"
+#include "OcclusionFix.h"
 #include "GothicAPI.h"
 #include "Engine.h"
 #include "BaseGraphicsEngine.h"
@@ -3507,6 +3508,7 @@ void GothicAPI::CollectVisibleVobs( std::vector<VobInfo*>& vobs, std::vector<Vob
     }
 
     // Recursively go through the tree and draw all nodes
+    ShadowOnlyVobs.clear();
     CollectVisibleVobsHelper( root, root->OriginalNode->BBox3D, 63, vobs, lights, mobs );
 
     FXMVECTOR camPos = GetCameraPositionXM();
@@ -3561,6 +3563,9 @@ void GothicAPI::CollectVisibleVobs( std::vector<VobInfo*>& vobs, std::vector<Vob
             }
         }
     }
+
+    // After every visible vob (tree and dynamically added) is flagged
+    FinalizeShadowOnlyVobs( vobs );
 
 #ifdef BUILD_GOTHIC_1_08k
     // TODO: See above for info on this
@@ -3762,6 +3767,85 @@ static void CVVH_AddNotDrawnVobToList( std::vector<VobInfo*>& target, std::vecto
     }
 }
 
+// OcclusionFix ShadowCasters: outdoor, opaque, shown vobs of a hidden node within the same draw
+// radius as the main collection; no instance yet (see FinalizeShadowOnlyVobs).
+static void CVVH_AddShadowOnlyCandidates( std::vector<VobInfo*>& target, std::vector<VobInfo*>& source, float dist ) {
+    const auto& camPos = Engine::GAPI->GetCameraPositionXM();
+    for ( VobInfo* it : source ) {
+        if ( it->VisibleInRenderPass || it->ShadowOnlyCandidate || it->IsIndoorVob || !it->VisualInfo )
+            continue;
+        float vd;
+        XMStoreFloat( &vd, XMVector3Length( camPos - XMLoadFloat3( &it->LastRenderPosition ) ) );
+        if ( vd < dist && it->Vob->GetShowVisual() && !it->Vob->GetVisualAlpha() ) {
+            target.push_back( it );
+            it->ShadowOnlyCandidate = true;
+        }
+    }
+}
+
+void GothicAPI::CollectShadowOnlyVobsHelper( BspInfo* base, int clipFlags ) {
+    if ( !base || !base->OriginalNode || !RendererState.RendererSettings.DrawVOBs )
+        return;
+    const float vobOutdoorDist = RendererState.RendererSettings.OutdoorVobDrawRadius;
+    const float vobOutdoorSmallDist = RendererState.RendererSettings.OutdoorSmallVobDrawRadius;
+    const XMFLOAT3 camPos = GetCameraPosition();
+    const float dist = Toolbox::ComputePointAABBDistance( camPos, base->OriginalNode->BBox3D.Min, base->OriginalNode->BBox3D.Max );
+    // Same node culling as CollectVisibleVobsHelper (frustum with the raised node box, outdoor radius)
+    if ( clipFlags > 0 ) {
+        if ( dist >= vobOutdoorDist )
+            return;
+        const float yMaxWorld = LoadedWorldInfo->BspTree->GetRootNode()->BBox3D.Max.y;
+        zTBBox3D nodeBox = base->OriginalNode->BBox3D;
+        nodeBox.Max.y = std::max( std::min( yMaxWorld, camPos.y ), base->OriginalNode->BBox3D.Max.y );
+        if ( zCCamera::GetCamera()->BBox3DInFrustum( nodeBox, clipFlags ) == ZTCAM_CLIPTYPE_OUT )
+            return;
+    }
+    if ( base->OriginalNode->IsLeaf() ) {
+        if ( dist < vobOutdoorSmallDist )
+            CVVH_AddShadowOnlyCandidates( ShadowOnlyVobs, base->SmallVobs, vobOutdoorSmallDist );
+        if ( dist < vobOutdoorDist )
+            CVVH_AddShadowOnlyCandidates( ShadowOnlyVobs, base->Vobs, vobOutdoorDist );
+        return;
+    }
+    CollectShadowOnlyVobsHelper( base->Front, clipFlags );
+    CollectShadowOnlyVobsHelper( base->Back, clipFlags );
+}
+
+// Same instance data as CVVH_AddNotDrawnVobToList builds for the main pass
+static void CVVH_PushShadowRangeInstance( VobInfo* it ) {
+    VobInstanceInfo vii;
+    vii.world = it->WorldMatrix;
+    vii.color = it->GroundColor;
+    vii.windStrenth = 0.0f;
+    vii.canBeAffectedByPlayer = 0;
+    zTAnimationMode aniMode = it->Vob->GetVisualAniMode();
+    if ( aniMode != zVISUAL_ANIMODE_NONE ) {
+        vii.canBeAffectedByPlayer = (!it->Vob->GetDynColl() ? 1.0f : 0.0f);
+        ProcessVobAnimation( it->Vob, aniMode, vii );
+    }
+    reinterpret_cast<MeshVisualInfo*>(it->VisualInfo)->ShadowRangeInstances.push_back( vii );
+}
+
+void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
+    ShadowRangesBuiltFlag = false;
+    for ( VobInfo* it : ShadowOnlyVobs ) it->ShadowOnlyCandidate = false;
+    if ( !RendererState.RendererSettings.EnableOcclusionCulling || !OcclusionFix::Get().shadowCasters ||
+         !RendererState.RendererSettings.DrawVOBs ) {
+        ShadowOnlyVobs.clear();
+        return;
+    }
+    // The sun shadow pass draws outdoor vobs only (original: !IsIndoorVob)
+    for ( VobInfo* it : visible ) {
+        if ( !it->IsIndoorVob && it->VisualInfo ) CVVH_PushShadowRangeInstance( it );
+    }
+    for ( VobInfo* it : ShadowOnlyVobs ) {
+        if ( !it->VisibleInRenderPass )  // else also in a visible node: already in the range above
+            CVVH_PushShadowRangeInstance( it );
+    }
+    ShadowOnlyVobs.clear();
+    ShadowRangesBuiltFlag = true;
+}
+
 static void CVVH_AddNotDrawnVobToList( std::vector<VobLightInfo*>& target, std::vector<VobLightInfo*>& source, float dist ) {
     float veclength;
 
@@ -3807,6 +3891,9 @@ void GothicAPI::CollectVisibleVobsHelper( BspInfo* base, zTBBox3D boxCell, int c
     while ( base->OriginalNode ) {
         // Check for occlusion-culling
         if ( Engine::GAPI->GetRendererState().RendererSettings.EnableOcclusionCulling && !base->OcclusionInfo.VisibleLastFrame ) {
+            // OcclusionFix ShadowCasters: hidden from the camera, but its vobs still cast the sun shadow
+            if ( OcclusionFix::Get().shadowCasters )
+                CollectShadowOnlyVobsHelper( base, clipFlags );
             return;
         }
 

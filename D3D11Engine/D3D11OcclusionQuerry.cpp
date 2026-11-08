@@ -6,12 +6,15 @@
 #include "zCBspTree.h"
 #include "Toolbox.h"
 #include "zCCamera.h"
+#include "OcclusionFix.h"
 
 // Delay to recheck visible objects for occlusion
 const int VISIBLE_RECHECK_FRAME_DELAY = 1;
 
 D3D11OcclusionQuerry::D3D11OcclusionQuerry() {
     FrameID = 0;
+    LastCameraPosition = XMFLOAT3( 0, 0, 0 );
+    HasLastCameraPosition = false;
 }
 
 D3D11OcclusionQuerry::~D3D11OcclusionQuerry() {
@@ -85,7 +88,11 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
 
         // Take those which have the camera inside as visible
         // Also make leafs which don't contain anything just visible so we can save the draw-call
-        if ( Toolbox::PositionInsideBox( Engine::GAPI->GetCameraPosition(), root->OriginalNode->BBox3D.Min, root->OriginalNode->BBox3D.Max ) ||
+        // (OcclusionFix BoxMargin: the same enlarged box as the test mesh)
+        const float margin = OcclusionFix::Get().boxMargin;
+        const XMFLOAT3 boxMin( root->OriginalNode->BBox3D.Min.x - margin, root->OriginalNode->BBox3D.Min.y - margin, root->OriginalNode->BBox3D.Min.z - margin );
+        const XMFLOAT3 boxMax( root->OriginalNode->BBox3D.Max.x + margin, root->OriginalNode->BBox3D.Max.y + margin, root->OriginalNode->BBox3D.Max.z + margin );
+        if ( Toolbox::PositionInsideBox( Engine::GAPI->GetCameraPosition(), boxMin, boxMax ) ||
             (root->IsEmpty() && root->OriginalNode->IsLeaf()) ) {
             DoOcclusionForBSP( root->Front );
             DoOcclusionForBSP( root->Back );
@@ -99,14 +106,39 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
         
         // Query is done. Save the result!
         UINT32 data = 0;
-        if ( g->GetContext()->GetData( p, &data, sizeof( UINT32 ), D3D11_ASYNC_GETDATA_DONOTFLUSH ) == S_OK ) {
-            root->OcclusionInfo.VisibleLastFrame = (data > 0); // data contains visible pixels of the object
+        const bool resultReady = g->GetContext()->GetData( p, &data, sizeof( UINT32 ), D3D11_ASYNC_GETDATA_DONOTFLUSH ) == S_OK;
+        if ( resultReady && root->OcclusionInfo.QueryIssuedFrame < root->OcclusionInfo.DiscardResultsBefore ) {
+            // OcclusionFix: the query was issued before a camera cut / subtree reveal, its result
+            // belongs to the old view: ignore it (the node stays as refreshed), issue a new one
+            root->OcclusionInfo.QueryInProgress = false;
+            DoOcclusionForBSP( root->Front );
+            DoOcclusionForBSP( root->Back );
+        } else if ( resultReady ) {
+            const bool wasVisible = root->OcclusionInfo.VisibleLastFrame;
+            // OcclusionFix HideAfter: hide only after this many "0 pixels" results in a row
+            // (hideAfter = 1: the original, hidden on the first one)
+            bool visible = data > 0; // data contains visible pixels of the object
+            if ( visible ) {
+                root->OcclusionInfo.InvisibleResults = 0;
+            } else {
+                if ( root->OcclusionInfo.InvisibleResults < 255 ) ++root->OcclusionInfo.InvisibleResults;
+                visible = root->OcclusionInfo.InvisibleResults < OcclusionFix::Get().hideAfter;
+            }
+            root->OcclusionInfo.VisibleLastFrame = visible;
 
-            if ( data == 0 ) {
+            if ( !visible ) {
                 // Mark entire subtree invisible and don't waste draw-calls for it
                 MarkTreeVisible( root->Front, false );
                 MarkTreeVisible( root->Back, false );
             } else {
+                // OcclusionFix RevealSubtree: a node that comes back from hidden shows its whole
+                // subtree now (children were marked hidden with it and would otherwise each wait
+                // for their own query, one tree level per frame), with frustum states for the
+                // current camera; they are tested again next frame.
+                if ( !wasVisible && OcclusionFix::Get().revealSubtree ) {
+                    RefreshSubtreeVisible( root->Front );
+                    RefreshSubtreeVisible( root->Back );
+                }
                 // Try to check the next nodes as well
                 DoOcclusionForBSP( root->Front );
                 DoOcclusionForBSP( root->Back );
@@ -128,6 +160,7 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
             g->GetContext()->End( p );
 
             root->OcclusionInfo.QueryInProgress = true;
+            root->OcclusionInfo.QueryIssuedFrame = FrameID;
         }
 
         root->OcclusionInfo.LastVisitedFrameID = FrameID;
@@ -161,8 +194,12 @@ void D3D11OcclusionQuerry::AdvanceFrameCounter() {
 /** Creates the occlusion-node-mesh for the specific bsp-node */
 void D3D11OcclusionQuerry::CreateOcclusionNodeMeshFor( BspInfo* node ) {
     MeshInfo* mi = new MeshInfo;
-    float3 bbmin = node->OriginalNode->BBox3D.Min;
-    float3 bbmax = node->OriginalNode->BBox3D.Max;
+    // OcclusionFix BoxMargin: the test box is larger on every side, so the node counts as visible
+    // a little before it really is (hides the query result delay)
+    const float m = OcclusionFix::Get().boxMargin;
+    const zTBBox3D& bb = node->OriginalNode->BBox3D;
+    float3 bbmin = float3( bb.Min.x - m, bb.Min.y - m, bb.Min.z - m );
+    float3 bbmax = float3( bb.Max.x + m, bb.Max.y + m, bb.Max.z + m );
     float3 n3 = float3( 0, 0, 0 );
     float2 n2 = float2( 0, 0 );
 
@@ -232,7 +269,38 @@ void D3D11OcclusionQuerry::MarkTreeVisible( BspInfo* root, bool visible ) {
 
     root->OcclusionInfo.LastVisitedFrameID = FrameID;
     root->OcclusionInfo.VisibleLastFrame = visible;
+    if ( visible ) root->OcclusionInfo.InvisibleResults = 0;
 
     MarkTreeVisible( root->Front, visible );
     MarkTreeVisible( root->Back, visible );
+}
+
+/** OcclusionFix CameraCutDistance: old results belong to the old camera position after a jump */
+void D3D11OcclusionQuerry::CheckCameraCut( BspInfo* root ) {
+    const float cut = OcclusionFix::Get().cameraCutDistance;
+    const XMFLOAT3 cam = Engine::GAPI->GetCameraPosition();
+    if ( cut > 0.0f && HasLastCameraPosition ) {
+        const float dx = cam.x - LastCameraPosition.x, dy = cam.y - LastCameraPosition.y, dz = cam.z - LastCameraPosition.z;
+        if ( dx * dx + dy * dy + dz * dz > cut * cut )
+            RefreshSubtreeVisible( root );
+    }
+    LastCameraPosition = cam;
+    HasLastCameraPosition = true;
+}
+
+/** Subtree visible for this frame, with frustum states for the current camera (the vob collector
+    uses LastCameraClipType instead of its own frustum test while occlusion is on). Not tested this
+    frame (LastVisitedFrameID), queried again from the next frame. Used by CameraCutDistance (whole
+    tree) and RevealSubtree. */
+void D3D11OcclusionQuerry::RefreshSubtreeVisible( BspInfo* root ) {
+    if ( !root || !root->OriginalNode )
+        return;
+    int clipFlags = 63;
+    root->OcclusionInfo.LastCameraClipType = zCCamera::GetCamera()->BBox3DInFrustum( root->OriginalNode->BBox3D, clipFlags );
+    root->OcclusionInfo.LastVisitedFrameID = FrameID;
+    root->OcclusionInfo.VisibleLastFrame = true;
+    root->OcclusionInfo.InvisibleResults = 0;
+    root->OcclusionInfo.DiscardResultsBefore = FrameID;  // queries issued before now belong to the old view
+    RefreshSubtreeVisible( root->Front );
+    RefreshSubtreeVisible( root->Back );
 }
