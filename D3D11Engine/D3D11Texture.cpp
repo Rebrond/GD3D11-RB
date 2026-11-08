@@ -12,6 +12,25 @@ extern bool NativeSupport16BitTextures;
 static unsigned char* ConvertedData = nullptr;
 static size_t ConvertedDataSize = 0;
 
+// TextureUpload (optymalizacja): how UpdateData writes one mip level of a texture.
+//   Direct=1 (default): one Context->UpdateSubresource into the texture.
+//   Direct=0 (original): create a STAGING texture holding the data (a driver allocation per mip
+//            level), CopySubresourceRegion into the texture, release the staging texture.
+// Switch: System\GD3D11\UserSettings.ini [TextureUpload] Direct=1|0, read once at the first upload.
+static bool TextureUploadDirect() {
+    static const bool direct = [] {
+        char path[MAX_PATH];
+        const DWORD len = GetModuleFileNameA( GetModuleHandleA( nullptr ), path, MAX_PATH );
+        if ( !len || len >= MAX_PATH ) return true;
+        const std::string exe( path, len );
+        const size_t slash = exe.find_last_of( "\\/" );
+        if ( slash == std::string::npos ) return true;
+        const std::string ini = exe.substr( 0, slash ) + "\\GD3D11\\UserSettings.ini";
+        return GetPrivateProfileIntA( "TextureUpload", "Direct", 1, ini.c_str() ) != 0;
+    }();
+    return direct;
+}
+
 unsigned char* ConvertTextureData( UINT TextureWidth, UINT TextureHeight, DXGI_FORMAT TextureFormat, unsigned char* data ) {
     UINT realDataSize = TextureWidth * TextureHeight * 4;
     ConvertedData = reinterpret_cast<unsigned char*>( malloc( realDataSize ) );
@@ -105,6 +124,31 @@ XRESULT D3D11Texture::UpdateData( void* data, int mip ) {
 
     UINT TextureWidth = (TextureSize.x >> mip);
     UINT TextureHeight = (TextureSize.y >> mip);
+
+    if ( TextureUploadDirect() ) {
+        // A 0 width or height (deep mip of a non-square texture): the original staging path fails
+        // to create its texture and writes nothing; do the same (the caller's buffer may be empty).
+        if ( TextureWidth == 0 || TextureHeight == 0 )
+            return XR_FAILED;
+        // Block-compressed mip whose width or height is not a multiple of 4 (2x2, 1x1): the
+        // original path fails to create its staging texture (BC top level must be 4-aligned) and
+        // leaves this mip unwritten. Keep that result so the image stays identical (writing these
+        // mips would be a separate visual change).
+        if ( (TextureFormat == DXGI_FORMAT_BC1_UNORM || TextureFormat == DXGI_FORMAT_BC2_UNORM ||
+               TextureFormat == DXGI_FORMAT_BC3_UNORM) &&
+             ((TextureWidth & 3) != 0 || (TextureHeight & 3) != 0) )
+            return XR_FAILED;
+        const void* src = data;
+        UINT rowPitch = GetRowPitchBytes( mip );
+        if ( Is16BitTexture() && !NativeSupport16BitTextures ) {
+            src = ConvertTextureData( TextureWidth, TextureHeight, TextureFormat, reinterpret_cast<unsigned char*>(data) );
+            rowPitch *= 2;
+        }
+        // Same source data and pitch as the staging path; UpdateSubresource copies it before it
+        // returns.
+        engine->GetContext()->UpdateSubresource( Texture.Get(), mip, nullptr, src, rowPitch, 0 );
+        return XR_SUCCESS;
+    }
 
     Microsoft::WRL::ComPtr<ID3D11Texture2D> stagingTexture;
     D3D11_TEXTURE2D_DESC stagingTextureDesc;
