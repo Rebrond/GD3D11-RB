@@ -71,6 +71,10 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
 
         root->OcclusionInfo.VisibleLastFrame = true;
         root->OcclusionInfo.LastVisitedFrameID = FrameID;
+        // OcclusionFix: a query issued while off-screen must not hide it right after entry
+        // (MarkTreeVisible does the same for the subtree)
+        root->OcclusionInfo.InvisibleResults = 0;
+        if ( OcclusionFix::Get().DiscardOnEntry() ) root->OcclusionInfo.DiscardResultsBefore = FrameID;
 
         // Save this for the next frame
         root->OcclusionInfo.LastCameraClipType = fstate;
@@ -110,9 +114,13 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
         if ( resultReady && root->OcclusionInfo.QueryIssuedFrame < root->OcclusionInfo.DiscardResultsBefore ) {
             // OcclusionFix: the query was issued before a camera cut / subtree reveal, its result
             // belongs to the old view: ignore it (the node stays as refreshed), issue a new one
+            // (a hidden node, e.g. one marked hidden off-screen by RefreshSubtree, keeps its
+            // subtree unvisited, as for any hidden node)
             root->OcclusionInfo.QueryInProgress = false;
-            DoOcclusionForBSP( root->Front );
-            DoOcclusionForBSP( root->Back );
+            if ( root->OcclusionInfo.VisibleLastFrame ) {
+                DoOcclusionForBSP( root->Front );
+                DoOcclusionForBSP( root->Back );
+            }
         } else if ( resultReady ) {
             const bool wasVisible = root->OcclusionInfo.VisibleLastFrame;
             // OcclusionFix HideAfter: hide only after this many "0 pixels" results in a row
@@ -122,7 +130,10 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
                 root->OcclusionInfo.InvisibleResults = 0;
             } else {
                 if ( root->OcclusionInfo.InvisibleResults < 255 ) ++root->OcclusionInfo.InvisibleResults;
-                visible = root->OcclusionInfo.InvisibleResults < OcclusionFix::Get().hideAfter;
+                // off-screen nodes hide on the first result (no flicker to avoid there; waiting
+                // would keep their whole subtree queried for HideAfter frames)
+                visible = root->OcclusionInfo.LastCameraClipType != ZTCAM_CLIPTYPE_OUT &&
+                    root->OcclusionInfo.InvisibleResults < OcclusionFix::Get().hideAfter;
             }
             root->OcclusionInfo.VisibleLastFrame = visible;
 
@@ -147,8 +158,13 @@ void D3D11OcclusionQuerry::DoOcclusionForBSP( BspInfo* root ) {
             root->OcclusionInfo.QueryInProgress = false;
         } else {
             // Try to check the next nodes as well
-            DoOcclusionForBSP( root->Front );
-            DoOcclusionForBSP( root->Back );
+            // (OcclusionFix: not below a hidden node while its result is pending, when the
+            // refresh features that hide off-screen subtrees are on; otherwise as the original)
+            const OcclusionFix::Settings& fix = OcclusionFix::Get();
+            if ( root->OcclusionInfo.VisibleLastFrame || (!fix.revealSubtree && fix.cameraCutDistance <= 0.0f) ) {
+                DoOcclusionForBSP( root->Front );
+                DoOcclusionForBSP( root->Back );
+            }
         }
 
         if ( !root->OcclusionInfo.QueryInProgress ) {
@@ -269,7 +285,11 @@ void D3D11OcclusionQuerry::MarkTreeVisible( BspInfo* root, bool visible ) {
 
     root->OcclusionInfo.LastVisitedFrameID = FrameID;
     root->OcclusionInfo.VisibleLastFrame = visible;
-    if ( visible ) root->OcclusionInfo.InvisibleResults = 0;
+    if ( visible ) {
+        root->OcclusionInfo.InvisibleResults = 0;
+        // OcclusionFix: only called visible on frustum entry; older queries are from off-screen
+        if ( OcclusionFix::Get().DiscardOnEntry() ) root->OcclusionInfo.DiscardResultsBefore = FrameID;
+    }
 
     MarkTreeVisible( root->Front, visible );
     MarkTreeVisible( root->Back, visible );
@@ -293,14 +313,30 @@ void D3D11OcclusionQuerry::CheckCameraCut( BspInfo* root ) {
     frame (LastVisitedFrameID), queried again from the next frame. Used by CameraCutDistance (whole
     tree) and RevealSubtree. */
 void D3D11OcclusionQuerry::RefreshSubtreeVisible( BspInfo* root ) {
+    RefreshSubtree( root, 63 );
+}
+
+/** Hierarchical: clipFlags are the frustum planes the parent box still crosses (Gothic clears the
+    bit of every plane a box is fully inside, 0 = fully inside, so children are IN without a test).
+    A node outside the frustum is marked hidden and NOT descended (2026-11-08 fix: marking
+    off-screen subtrees visible made the next HideAfter frames query the whole world tree, 7-24 ms
+    mesh spikes in pairs). Hidden is what its query would find anyway; when it enters the view,
+    DoOcclusionForBSP's frustum-entry path shows its subtree as in the original. */
+void D3D11OcclusionQuerry::RefreshSubtree( BspInfo* root, int clipFlags ) {
     if ( !root || !root->OriginalNode )
         return;
-    int clipFlags = 63;
-    root->OcclusionInfo.LastCameraClipType = zCCamera::GetCamera()->BBox3DInFrustum( root->OriginalNode->BBox3D, clipFlags );
+    int flags = clipFlags;
+    const int clip = flags ? zCCamera::GetCamera()->BBox3DInFrustum( root->OriginalNode->BBox3D, flags ) : ZTCAM_CLIPTYPE_IN;
+    root->OcclusionInfo.LastCameraClipType = clip;
     root->OcclusionInfo.LastVisitedFrameID = FrameID;
+    root->OcclusionInfo.DiscardResultsBefore = FrameID;  // queries issued before now belong to the old view
+    if ( clip == ZTCAM_CLIPTYPE_OUT ) {
+        root->OcclusionInfo.VisibleLastFrame = false;
+        root->OcclusionInfo.InvisibleResults = 255;
+        return;
+    }
     root->OcclusionInfo.VisibleLastFrame = true;
     root->OcclusionInfo.InvisibleResults = 0;
-    root->OcclusionInfo.DiscardResultsBefore = FrameID;  // queries issued before now belong to the old view
-    RefreshSubtreeVisible( root->Front );
-    RefreshSubtreeVisible( root->Back );
+    RefreshSubtree( root->Front, flags );
+    RefreshSubtree( root->Back, flags );
 }

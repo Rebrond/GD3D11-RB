@@ -32,6 +32,9 @@ struct Settings {
     unsigned hideAfter = 2;
     bool revealSubtree = true;
     float cameraCutDistance = 500.0f;
+    // frustum entry also discards queries issued before it (off-screen results): any of the
+    // result-timing fixes on; all three at their original value = original behaviour
+    bool DiscardOnEntry() const { return revealSubtree || cameraCutDistance > 0.0f || hideAfter > 1; }
 };
 
 inline const Settings& Get() {

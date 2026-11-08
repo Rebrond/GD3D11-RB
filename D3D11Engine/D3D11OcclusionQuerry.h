@@ -36,6 +36,7 @@ private:
 
     /** OcclusionFix CameraCutDistance / RevealSubtree: subtree visible with fresh frustum states */
     void RefreshSubtreeVisible( BspInfo* root );
+    void RefreshSubtree( BspInfo* root, int clipFlags );
 
     void DebugVisualizeNodeMesh( MeshInfo* m, const XMFLOAT4& color );
 
