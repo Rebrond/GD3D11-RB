@@ -2480,6 +2480,14 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
 
     // return XR_SUCCESS;
     if ( PresentPending ) return XR_SUCCESS;
+
+    // MT1: all passes of this world render share each NPC's bone matrices (animations advance
+    // outside this function). Active until this function returns, on every path.
+    struct BoneCacheScope {
+        BoneCacheScope() { Engine::GAPI->SetBoneCacheActive( true ); }
+        ~BoneCacheScope() { Engine::GAPI->SetBoneCacheActive( false ); }
+    } boneCacheScope;
+
     if ( !Engine::GAPI->IsGamePaused() ) {
         ApplyWindProps( g_windBuffer );
     }

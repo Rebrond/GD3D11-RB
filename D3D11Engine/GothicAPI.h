@@ -273,6 +273,13 @@ public:
     /** Draws a skeletal mesh-vob */
     void DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState = true );
     void DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance, bool updateState = true );
+
+    /** MT1: bone matrices of the model, computed once per world render (all passes inside one
+        D3D11GraphicsEngine::OnStartWorldRendering share them: animations advance outside it).
+        Outside a world render they are recomputed on every call, as before. */
+    const std::vector<XMFLOAT4X4>& GetCachedBoneTransforms( SkeletalVobInfo* vi, zCModel* model );
+    /** Called by OnStartWorldRendering on entry (true: new epoch) and on every exit (false). */
+    void SetBoneCacheActive( bool active );
     void DrawTransparencyVobs();
     void DrawSkeletalVN();
 

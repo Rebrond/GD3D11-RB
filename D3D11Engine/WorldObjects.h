@@ -374,6 +374,14 @@ struct SkeletalVobInfo : public BaseVobInfo {
     /** Flag to see if this vob was drawn in the current render pass. Used to collect the same vob only once. */
     bool VisibleInRenderPass;
 
+    /** MT1 bone cache: bone matrices of BoneCacheModel computed in world-render epoch BoneCacheEpoch
+        (GothicAPI::GetCachedBoneTransforms); reused by every pass of the same world render. */
+    std::vector<XMFLOAT4X4> BoneCache;
+    unsigned int BoneCacheEpoch = 0;
+    void* BoneCacheModel = nullptr;
+    void* BoneCacheNodeArray = nullptr;
+    int BoneCacheNodes = -1;
+
     /** Current world transform */
     XMFLOAT4X4 WorldMatrix;
 

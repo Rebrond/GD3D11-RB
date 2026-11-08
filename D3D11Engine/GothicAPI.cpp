@@ -2106,6 +2106,36 @@ void GothicAPI::UpdateCompressBackBuffer() {
     reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine)->OnResetBackBuffer();
 }
 
+// MT1 bone cache state (main thread only). Epoch 0 is never used for an active world render, so a
+// cache entry written outside one (epoch 0) never matches.
+static unsigned int s_boneEpoch = 0;
+static bool s_boneCacheActive = false;
+
+void GothicAPI::SetBoneCacheActive( bool active ) {
+    if ( active ) {
+        if ( ++s_boneEpoch == 0 ) s_boneEpoch = 1;
+    }
+    s_boneCacheActive = active;
+}
+
+const std::vector<XMFLOAT4X4>& GothicAPI::GetCachedBoneTransforms( SkeletalVobInfo* vi, zCModel* model ) {
+    zCArray<zCModelNodeInst*>* nodes = model->GetNodeList();
+    void* nodeArray = nodes ? static_cast<void*>(nodes->Array) : nullptr;
+    const int nodeCount = nodes ? nodes->NumInArray : -1;
+    if ( s_boneCacheActive && vi->BoneCacheEpoch == s_boneEpoch && vi->BoneCacheModel == model &&
+         vi->BoneCacheNodeArray == nodeArray && vi->BoneCacheNodes == nodeCount ) {
+        return vi->BoneCache;  // same model, same node list, same world render: same matrices
+    }
+    // Same computation as before (also writes node->TrafoObjToCam, which attachments use).
+    vi->BoneCache.clear();
+    model->GetBoneTransforms( &vi->BoneCache );
+    vi->BoneCacheEpoch = s_boneCacheActive ? s_boneEpoch : 0;
+    vi->BoneCacheModel = model;
+    vi->BoneCacheNodeArray = nodeArray;
+    vi->BoneCacheNodes = nodeCount;
+    return vi->BoneCache;
+}
+
 /** Draws a skeletal mesh-vob */
 void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState ) {
     // TODO: Put this into the renderer!!
@@ -2156,9 +2186,8 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
 
     float fatness = model->GetModelFatness();
 
-    // Get the bone transforms
-    std::vector<XMFLOAT4X4> transforms;
-    model->GetBoneTransforms( &transforms );
+    // Get the bone transforms (MT1: once per world render, shared by all passes)
+    const std::vector<XMFLOAT4X4>& transforms = GetCachedBoneTransforms( vi, model );
 
     if ( updateState ) {
         // Update attachments
@@ -2369,9 +2398,8 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance
 
     float fatness = model->GetModelFatness();
 
-    // Get the bone transforms
-    std::vector<XMFLOAT4X4> transforms;
-    model->GetBoneTransforms( &transforms );
+    // Get the bone transforms (MT1: once per world render, shared by all passes)
+    const std::vector<XMFLOAT4X4>& transforms = GetCachedBoneTransforms( vi, model );
 
     if ( updateState ) {
         // Update attachments
