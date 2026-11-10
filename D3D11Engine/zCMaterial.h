@@ -127,6 +127,21 @@ public:
 
     /** Returns the current texture from GetAniTexture */
     zCTexture* GetAniTexture() {
+#if ANITEXTURECACHE_AVAILABLE
+        // AniTextureCache: same steps as the engine's zCMaterial::GetAniTexture (0x0064BA20),
+        // only the chain walk of zCTexture::GetAniTexture is remembered. Enabled=0 = engine call.
+        if ( AniTextureCache::Get().enabled ) {
+            zCTexture* texture = GetTextureSingle();
+            if ( !texture )
+                return nullptr;
+            unsigned char flags = *reinterpret_cast<unsigned char*>(reinterpret_cast<DWORD>(texture) + GothicMemoryLocations::zCTexture::Offset_Flags);
+            if ( !(flags & GothicMemoryLocations::zCTexture::Mask_FlagIsAnimated) )
+                return texture;
+            reinterpret_cast<void( __fastcall* )(zCTexAniCtrl*, int, zCTexture*)>
+                ( GothicMemoryLocations::zCMaterial::AdvanceAni )( GetTexAniCtrl(), 0, texture );
+            return AniTextureCache::Resolve( GetTextureSingle() );
+        }
+#endif
         return reinterpret_cast<zCTexture*( __fastcall* )( zCMaterial* )>( GothicMemoryLocations::zCMaterial::GetAniTexture )( this );
     }
 

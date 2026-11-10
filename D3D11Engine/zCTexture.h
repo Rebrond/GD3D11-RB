@@ -6,6 +6,7 @@
 #include "zCResourceManager.h"
 #include "zSTRING.h"
 #include "D3D7\MyDirectDrawSurface7.h"
+#include "AniTextureCache.h"
 
 namespace zCTextureCacheHack {
     __declspec(selectany) unsigned int NumNotCachedTexturesInFrame;
@@ -25,7 +26,73 @@ public:
 
         zCTextureCacheHack::NumNotCachedTexturesInFrame = 0;
         zCTextureCacheHack::ForceCacheIn = false;
+
+#if ANITEXTURECACHE_AVAILABLE
+        // AniTextureCache: every engine function that links textures into a variant/animation
+        // chain or frees a texture drops the remembered lookups. Enabled=0: no hooks (original).
+        if ( AniTextureCache::Get().enabled ) {
+            AniChainHooks& h = GetAniChainHooks();
+            DetourAttach( &h.load, hooked_Load );
+            DetourAttach( &h.loadSingle, hooked_LoadSingle );
+            DetourAttach( &h.addAniTex, hooked_AddAniTex );
+            DetourAttach( &h.createTextureTile, hooked_CreateTextureTile );
+            DetourAttach( &h.destructor, hooked_Destructor );
+        }
+#endif
     }
+
+#if ANITEXTURECACHE_AVAILABLE
+    /** Engine functions (G2 2.6 fix) that write zCTexture::nextFrame[] or free a texture */
+    struct AniChainHooks {
+        PVOID load = reinterpret_cast<PVOID>( 0x005F36A0 );              // static zCTexture* __cdecl Load(zSTRING&, int)
+        PVOID addAniTex = reinterpret_cast<PVOID>( 0x005F3620 );         // void __thiscall AddAniTex(int, zCTexture*)
+        PVOID createTextureTile = reinterpret_cast<PVOID>( 0x005F7420 ); // int __thiscall CreateTextureTile(zCTextureExchange*)
+        PVOID destructor = reinterpret_cast<PVOID>( 0x005F34A0 );        // __thiscall ~zCTexture()
+        PVOID loadSingle = reinterpret_cast<PVOID>( 0x005F4360 );        // static zCTexture* __cdecl LoadSingle(zSTRING&, int)
+        std::atomic<unsigned> loadSingleCalls{ 0 };                      // any thread; a change during a Load = it may have linked a chain
+    };
+    static AniChainHooks& GetAniChainHooks() {
+        static AniChainHooks h;
+        return h;
+    }
+
+    /** zCTexture::Load links chains inline, but only with textures it got from LoadSingle in the
+        same call. A Load that just returns an already loaded texture (name found: refcount + 1,
+        e.g. zCView::InsertBack every frame while the inventory is open) calls no LoadSingle and
+        changes no chain, so it must not drop the remembered lookups. */
+    static zCTexture* __cdecl hooked_Load( void* name, int flags ) {
+        std::atomic<unsigned>& calls = GetAniChainHooks().loadSingleCalls;
+        const unsigned before = calls.load( std::memory_order_relaxed );
+        zCTexture* ret = reinterpret_cast<zCTexture*( __cdecl* )( void*, int )>( GetAniChainHooks().load )( name, flags );
+        if ( calls.load( std::memory_order_relaxed ) != before )
+            AniTextureCache::Invalidate();
+        return ret;
+    }
+
+    static zCTexture* __cdecl hooked_LoadSingle( void* name, int flags ) {
+        GetAniChainHooks().loadSingleCalls.fetch_add( 1, std::memory_order_relaxed );
+        return reinterpret_cast<zCTexture*( __cdecl* )( void*, int )>( GetAniChainHooks().loadSingle )( name, flags );
+    }
+
+    static void __fastcall hooked_AddAniTex( zCTexture* thisptr, void* unknwn, int channel, zCTexture* tex ) {
+        AniTextureCache::Invalidate();
+        reinterpret_cast<void( __fastcall* )( zCTexture*, void*, int, zCTexture* )>( GetAniChainHooks().addAniTex )( thisptr, unknwn, channel, tex );
+        AniTextureCache::Invalidate();
+    }
+
+    static int __fastcall hooked_CreateTextureTile( zCTexture* thisptr, void* unknwn, void* textureExchange ) {
+        AniTextureCache::Invalidate();
+        int ret = reinterpret_cast<int( __fastcall* )( zCTexture*, void*, void* )>( GetAniChainHooks().createTextureTile )( thisptr, unknwn, textureExchange );
+        AniTextureCache::Invalidate();
+        return ret;
+    }
+
+    static void __fastcall hooked_Destructor( zCTexture* thisptr, void* unknwn ) {
+        AniTextureCache::Invalidate();
+        reinterpret_cast<void( __fastcall* )( zCTexture*, void* )>( GetAniChainHooks().destructor )( thisptr, unknwn );
+        AniTextureCache::Invalidate();
+    }
+#endif
 
     static int __fastcall hooked_LoadResourceData( zCTexture* thisptr ) {
         Engine::GAPI->SetBoundTexture( 7, thisptr ); // Slot 7 is reserved for this
