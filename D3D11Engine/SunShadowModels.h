@@ -1,0 +1,94 @@
+#pragma once
+// SunShadowModels (optymalizacja): the sun shadow pass (D3D11GraphicsEngine::DrawWorldAround with
+// a section range, called by RenderShadowmaps; also used for the rain shadow map) draws EVERY
+// skeletal model (NPCs and mobs such as chests, doors, beds) within IndoorVobDrawRadius of the
+// shadow centre: no view test and no indoor test. Static vobs inside buildings are already left
+// out of that pass (!IsIndoorVob), and the point light pass already skips NPCs that are indoors
+// when the light is outdoors; skeletal models in the sun pass are not.
+//
+// Settings: System\GD3D11\UserSettings.ini [SunShadowModels], read once at start:
+//   SkipIndoor=0   1 = models standing indoors (zCVob::IsIndoorVob: their ground polygon has a
+//                  lightmap) are not drawn into the sun / rain shadow map. 0 = original.
+//                  Visible difference to expect: a model on an indoor floor that the sun reaches
+//                  (doorway, window) casts no sun shadow.
+//   Stats=0        1 = every 256 passes one line in System\GD3D11\SunShadowModels.log: models in
+//                  range, how many are NPCs / indoors, how many were drawn, CPU time of the
+//                  loop. Nothing is measured with Stats=0.
+// Cost with both 0: two bool tests per pass.
+#include <windows.h>
+#include <cstdio>
+#include <share.h>
+#include <string>
+
+namespace SunShadowModels {
+struct Settings {
+    bool skipIndoor = false;
+    bool stats = false;
+    std::string logPath;
+};
+
+inline const Settings& Get() {
+    static const Settings s = [] {
+        Settings r;
+        char path[MAX_PATH];
+        const DWORD len = GetModuleFileNameA( GetModuleHandleA( nullptr ), path, MAX_PATH );
+        if ( !len || len >= MAX_PATH ) return r;
+        const std::string exe( path, len );
+        const size_t slash = exe.find_last_of( "\\/" );
+        if ( slash == std::string::npos ) return r;
+        const std::string dir = exe.substr( 0, slash ) + "\\GD3D11\\";
+        const std::string ini = dir + "UserSettings.ini";
+        r.skipIndoor = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 0, ini.c_str() ) != 0;
+        r.stats = GetPrivateProfileIntA( "SunShadowModels", "Stats", 0, ini.c_str() ) != 0;
+        r.logPath = dir + "SunShadowModels.log";
+        return r;
+    }();
+    return s;
+}
+
+/** Counters of one pass (only filled with Stats=1) */
+struct Pass {
+    unsigned listed = 0;     // all skeletal models the renderer knows
+    unsigned inRange = 0;    // passed the original checks (visual, not a ghost, distance)
+    unsigned npcs = 0;       // of inRange: NPCs (the rest are mobs / other models)
+    unsigned indoor = 0;     // of inRange: IsIndoorVob
+    unsigned indoorNpcs = 0; // of indoor: NPCs
+    unsigned drawn = 0;      // DrawSkeletalMeshVob calls
+    LONGLONG start = 0;      // QueryPerformanceCounter at loop start
+};
+
+/** Adds one pass; every 256 passes writes the averages (render thread only). */
+inline void Report( const Pass& p ) {
+    struct Sum {
+        unsigned long long listed = 0, inRange = 0, npcs = 0, indoor = 0, indoorNpcs = 0, drawn = 0;
+        LONGLONG ticks = 0;
+        unsigned passes = 0;
+    };
+    static Sum sum;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter( &now );
+    sum.listed += p.listed;
+    sum.inRange += p.inRange;
+    sum.npcs += p.npcs;
+    sum.indoor += p.indoor;
+    sum.indoorNpcs += p.indoorNpcs;
+    sum.drawn += p.drawn;
+    sum.ticks += now.QuadPart - p.start;
+    if ( ++sum.passes < 256 ) return;
+
+    QueryPerformanceFrequency( &freq );
+    const double n = sum.passes;
+    const Settings& s = Get();
+    if ( FILE* f = _fsopen( s.logPath.c_str(), "a", _SH_DENYWR ) ) {
+        SYSTEMTIME t;
+        GetLocalTime( &t );
+        fprintf( f, "%02u:%02u:%02u per pass (256 passes): models known %.0f, in range %.1f (NPCs %.1f, other %.1f), "
+                    "indoors %.1f (NPCs %.1f, other %.1f), drawn %.1f, loop %.3f ms, SkipIndoor=%d\n",
+            t.wHour, t.wMinute, t.wSecond, sum.listed / n, sum.inRange / n, sum.npcs / n, (sum.inRange - sum.npcs) / n,
+            sum.indoor / n, sum.indoorNpcs / n, (sum.indoor - sum.indoorNpcs) / n, sum.drawn / n,
+            sum.ticks * 1000.0 / freq.QuadPart / n, s.skipIndoor ? 1 : 0 );
+        fclose( f );
+    }
+    sum = Sum();
+}
+}

@@ -1,4 +1,5 @@
 #include "D3D11GraphicsEngine.h"
+#include "SunShadowModels.h"
 
 #include "AlignedAllocator.h"
 #include "BaseAntTweakBar.h"
@@ -4357,7 +4358,17 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
 
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes ) {
         // Draw skeletal meshes
+        // SunShadowModels (optymalizacja): optional statistics and, with SkipIndoor=1, models
+        // standing indoors are left out (like indoor static vobs above). Both off = original loop.
+        const SunShadowModels::Settings& ssm = SunShadowModels::Get();
+        SunShadowModels::Pass ssmPass;
+        if ( ssm.stats ) {
+            LARGE_INTEGER t;
+            QueryPerformanceCounter( &t );
+            ssmPass.start = t.QuadPart;
+        }
         for ( auto const& skeletalMeshVob : Engine::GAPI->GetSkeletalMeshVobs() ) {
+            if ( ssm.stats ) ++ssmPass.listed;
             if ( !skeletalMeshVob->VisualInfo ) continue;
 
             // Ghosts shouldn't have shadows
@@ -4369,8 +4380,25 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
             if ( dist > Engine::GAPI->GetRendererState().RendererSettings.IndoorVobDrawRadius )
                 continue;  // Skip out of range
 
+            if ( ssm.stats || ssm.skipIndoor ) {
+                const bool indoor = skeletalMeshVob->Vob->IsIndoorVob();
+                if ( ssm.stats ) {
+                    const bool npc = skeletalMeshVob->Vob->GetVobType() == zVOB_TYPE_NSC;
+                    ++ssmPass.inRange;
+                    if ( npc ) ++ssmPass.npcs;
+                    if ( indoor ) {
+                        ++ssmPass.indoor;
+                        if ( npc ) ++ssmPass.indoorNpcs;
+                    }
+                }
+                if ( ssm.skipIndoor && indoor )
+                    continue;  // under a roof: its sun shadow is not wanted
+                if ( ssm.stats ) ++ssmPass.drawn;
+            }
+
             Engine::GAPI->DrawSkeletalMeshVob( skeletalMeshVob, FLT_MAX );
         }
+        if ( ssm.stats ) SunShadowModels::Report( ssmPass );
     }
 
     Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled = true;
