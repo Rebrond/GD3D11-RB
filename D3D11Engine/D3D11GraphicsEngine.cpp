@@ -4382,8 +4382,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
 
             if ( ssm.stats || ssm.skipIndoor ) {
                 const bool indoor = skeletalMeshVob->Vob->IsIndoorVob();
+                const bool npc = skeletalMeshVob->Vob->GetVobType() == zVOB_TYPE_NSC;
                 if ( ssm.stats ) {
-                    const bool npc = skeletalMeshVob->Vob->GetVobType() == zVOB_TYPE_NSC;
                     ++ssmPass.inRange;
                     if ( npc ) ++ssmPass.npcs;
                     if ( indoor ) {
@@ -4391,8 +4391,12 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
                         if ( npc ) ++ssmPass.indoorNpcs;
                     }
                 }
-                if ( ssm.skipIndoor && indoor )
-                    continue;  // under a roof: its sun shadow is not wanted
+                if ( indoor && (ssm.skipIndoor == 1 || (ssm.skipIndoor == 2 && !npc)) ) {
+                    // indoors: left out of the sun shadow map (2: NPCs keep their shadow), but the
+                    // engine-side upkeep this pass gave the model stays
+                    Engine::GAPI->UpdateSkeletalMeshVobState( skeletalMeshVob );
+                    continue;
+                }
                 if ( ssm.stats ) ++ssmPass.drawn;
             }
 

@@ -2137,6 +2137,32 @@ const std::vector<XMFLOAT4X4>& GothicAPI::GetCachedBoneTransforms( SkeletalVobIn
     return vi->BoneCache;
 }
 
+/** SunShadowModels: what DrawSkeletalMeshVob does to the ENGINE for a model, without any drawing.
+    Used for models left out of the sun shadow map, so that a model outside the main view keeps
+    getting the same engine-state maintenance as before: the same calls in the same order as the
+    start of DrawSkeletalMeshVob (visibility flag, world transform on the camera, bone transforms
+    incl. node->TrafoObjToCam, attached vobs, mesh-lib texture animation state). */
+void GothicAPI::UpdateSkeletalMeshVobState( SkeletalVobInfo* vi ) {
+    zCModel* model = static_cast<zCModel*>(vi->Vob->GetVisual());
+    if ( !model || !vi->VisualInfo )
+        return;
+
+    model->SetIsVisible( true );
+    if ( !vi->Vob->GetShowVisual() )
+        return;
+
+    XMMATRIX scale = XMMatrixScalingFromVector( model->GetModelScaleXM() );
+    XMMATRIX world = vi->Vob->GetWorldMatrixXM() * scale;
+    zCCamera::GetCamera()->SetTransformXM( zCCamera::TT_WORLD, world );
+    XMMATRIX view = GetViewMatrixXM();
+    SetWorldViewTransform( world, view );
+
+    GetCachedBoneTransforms( vi, model );
+
+    model->UpdateAttachedVobs();
+    model->UpdateMeshLibTexAniState();
+}
+
 /** Draws a skeletal mesh-vob */
 void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState ) {
     // TODO: Put this into the renderer!!

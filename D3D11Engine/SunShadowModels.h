@@ -7,10 +7,13 @@
 // when the light is outdoors; skeletal models in the sun pass are not.
 //
 // Settings: System\GD3D11\UserSettings.ini [SunShadowModels], read once at start:
-//   SkipIndoor=0   1 = models standing indoors (zCVob::IsIndoorVob: their ground polygon has a
-//                  lightmap) are not drawn into the sun / rain shadow map. 0 = original.
-//                  Visible difference to expect: a model on an indoor floor that the sun reaches
-//                  (doorway, window) casts no sun shadow.
+//   SkipIndoor=0   0 = original: every model in range is drawn into the sun shadow map.
+//                  2 = models standing indoors (zCVob::IsIndoorVob: their ground polygon has a
+//                  lightmap) that are NOT NPCs (mobs: chests, beds, doors...) are left out,
+//                  like indoor static vobs already are. NPCs and the player keep their shadow.
+//                  1 = all indoor models incl. NPCs are left out. Tested 2026-11-11: a character
+//                  loses its sun shadow right after entering a house, also in the doorway where
+//                  the sun still reaches - visibly wrong, kept only for comparison.
 //   Stats=0        1 = every 256 passes one line in System\GD3D11\SunShadowModels.log: models in
 //                  range, how many are NPCs / indoors, how many were drawn, CPU time of the
 //                  loop. Nothing is measured with Stats=0.
@@ -22,7 +25,7 @@
 
 namespace SunShadowModels {
 struct Settings {
-    bool skipIndoor = false;
+    int skipIndoor = 0; // 0 original, 1 all indoor models, 2 indoor models that are not NPCs
     bool stats = false;
     std::string logPath;
 };
@@ -38,7 +41,8 @@ inline const Settings& Get() {
         if ( slash == std::string::npos ) return r;
         const std::string dir = exe.substr( 0, slash ) + "\\GD3D11\\";
         const std::string ini = dir + "UserSettings.ini";
-        r.skipIndoor = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 0, ini.c_str() ) != 0;
+        const UINT skip = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 0, ini.c_str() );
+        r.skipIndoor = skip <= 2 ? static_cast<int>( skip ) : 0;
         r.stats = GetPrivateProfileIntA( "SunShadowModels", "Stats", 0, ini.c_str() ) != 0;
         r.logPath = dir + "SunShadowModels.log";
         return r;
@@ -86,7 +90,7 @@ inline void Report( const Pass& p ) {
                     "indoors %.1f (NPCs %.1f, other %.1f), drawn %.1f, loop %.3f ms, SkipIndoor=%d\n",
             t.wHour, t.wMinute, t.wSecond, sum.listed / n, sum.inRange / n, sum.npcs / n, (sum.inRange - sum.npcs) / n,
             sum.indoor / n, sum.indoorNpcs / n, (sum.indoor - sum.indoorNpcs) / n, sum.drawn / n,
-            sum.ticks * 1000.0 / freq.QuadPart / n, s.skipIndoor ? 1 : 0 );
+            sum.ticks * 1000.0 / freq.QuadPart / n, s.skipIndoor );
         fclose( f );
     }
     sum = Sum();

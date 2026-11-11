@@ -280,6 +280,10 @@ public:
     void DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState = true );
     void DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance, bool updateState = true );
 
+    /** The engine-side part of DrawSkeletalMeshVob without drawing anything (SunShadowModels):
+        visibility flag, bone transforms, attached vobs, mesh-lib texture animation state */
+    void UpdateSkeletalMeshVobState( SkeletalVobInfo* vi );
+
     /** MT1: bone matrices of the model, computed once per world render (all passes inside one
         D3D11GraphicsEngine::OnStartWorldRendering share them: animations advance outside it).
         Outside a world render they are recomputed on every call, as before. */
