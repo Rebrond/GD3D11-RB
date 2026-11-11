@@ -4367,18 +4367,20 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
             QueryPerformanceCounter( &t );
             ssmPass.start = t.QuadPart;
         }
-        for ( auto const& skeletalMeshVob : Engine::GAPI->GetSkeletalMeshVobs() ) {
+        const float modelRadius = Engine::GAPI->GetRendererState().RendererSettings.IndoorVobDrawRadius;
+        // One model: the original tests and draw (plus the optional statistics / indoor skip)
+        auto drawModel = [&]( SkeletalVobInfo* skeletalMeshVob ) {
             if ( ssm.stats ) ++ssmPass.listed;
-            if ( !skeletalMeshVob->VisualInfo ) continue;
+            if ( !skeletalMeshVob->VisualInfo ) return;
 
             // Ghosts shouldn't have shadows
             if ( skeletalMeshVob->Vob->GetVisualAlpha() && skeletalMeshVob->Vob->GetVobTransparency() < 0.7f ) {
-                continue;
+                return;
             }
 
             float dist; XMStoreFloat( &dist, XMVector3Length( skeletalMeshVob->Vob->GetPositionWorldXM() - position ) );
-            if ( dist > Engine::GAPI->GetRendererState().RendererSettings.IndoorVobDrawRadius )
-                continue;  // Skip out of range
+            if ( dist > modelRadius )
+                return;  // Skip out of range
 
             if ( ssm.stats || ssm.skipIndoor ) {
                 const bool indoor = skeletalMeshVob->Vob->IsIndoorVob();
@@ -4395,12 +4397,21 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
                     // indoors: left out of the sun shadow map (2: NPCs keep their shadow), but the
                     // engine-side upkeep this pass gave the model stays
                     Engine::GAPI->UpdateSkeletalMeshVobState( skeletalMeshVob );
-                    continue;
+                    return;
                 }
                 if ( ssm.stats ) ++ssmPass.drawn;
             }
 
             Engine::GAPI->DrawSkeletalMeshVob( skeletalMeshVob, FLT_MAX );
+        };
+        if ( ssm.nearList ) {
+            // NearList=1: only the models that can be in range (same tests on each; the depth-only
+            // result does not depend on the order they are drawn in)
+            const GothicAPI::SunShadowModelLists& lists = Engine::GAPI->GetSunShadowModelLists( position, modelRadius );
+            for ( SkeletalVobInfo* vi : lists.nearStatic ) drawModel( vi );
+            for ( SkeletalVobInfo* vi : lists.live ) drawModel( vi );
+        } else {
+            for ( auto const& skeletalMeshVob : Engine::GAPI->GetSkeletalMeshVobs() ) drawModel( skeletalMeshVob );
         }
         if ( ssm.stats ) SunShadowModels::Report( ssmPass );
     }

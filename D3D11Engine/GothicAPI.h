@@ -396,6 +396,19 @@ public:
     std::list<SkeletalVobInfo*>& GetSkeletalMeshVobs();
     std::list<SkeletalVobInfo*>& GetAnimatedSkeletalMeshVobs();
 
+    /** SunShadowModels NearList: the skeletal models that can be within 'radius' of 'position',
+        without walking the whole SkeletalMeshVobs list every frame. nearStatic = models placed in
+        the BSP tree (they have not moved since) within radius + margin of the cached centre;
+        live = every model not placed in the BSP tree (NPCs, moved or dynamically added models).
+        Every model of SkeletalMeshVobs within 'radius' of 'position' is in one of the two lists;
+        the caller applies the exact original tests. Rebuilt when the model list or a model's BSP
+        placement changes, or 'position' leaves the margin around the cached centre. */
+    struct SunShadowModelLists {
+        std::vector<SkeletalVobInfo*> nearStatic;
+        std::vector<SkeletalVobInfo*> live;
+    };
+    const SunShadowModelLists& XM_CALLCONV GetSunShadowModelLists( FXMVECTOR position, float radius );
+
     /** Returns the current cameraposition */
     XMFLOAT3 GetCameraPosition();
     FXMVECTOR XM_CALLCONV GetCameraPositionXM();
@@ -776,6 +789,15 @@ private:
     /** List of vobs with skeletal meshes (Having a zCModel-Visual) */
     std::list<SkeletalVobInfo*> SkeletalMeshVobs;
     std::list<SkeletalVobInfo*> AnimatedSkeletalVobs;
+
+    /** SunShadowModels NearList: bumped whenever SkeletalMeshVobs gains or loses an entry or a
+        skeletal model enters or leaves the BSP placement (ParentBSPNodes) */
+    unsigned SkeletalVobListVersion = 1;
+    SunShadowModelLists SunShadowLists;
+    unsigned SunShadowListsVersion = 0; // 0 = never built
+    XMFLOAT3 SunShadowListsCenter = XMFLOAT3( 0, 0, 0 );
+    float SunShadowListsRadius = -1.0f;
+
     std::vector<TransparencyVobInfo> TransparencyVobs;
     std::vector<SkeletalVobInfo*> VNSkeletalVobs;
 

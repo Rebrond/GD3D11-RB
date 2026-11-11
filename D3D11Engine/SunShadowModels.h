@@ -14,6 +14,12 @@
 //                  1 = all indoor models incl. NPCs are left out. Tested 2026-11-11: a character
 //                  loses its sun shadow right after entering a house, also in the doorway where
 //                  the sun still reaches - visibly wrong, kept only for comparison.
+//   NearList=0     1 = the pass walks only the models that can be in range instead of every
+//                  skeletal model of the world (about 4100 in Archolos, ~0.4 ms per frame
+//                  everywhere): models placed in the BSP tree near the shadow centre (list rebuilt
+//                  when a model is added / removed / starts moving or the centre moved 15 m) plus
+//                  all models not placed in the BSP tree (NPCs, moved models). The same models are
+//                  drawn; only their order differs (no effect on a depth-only pass). 0 = original.
 //   Stats=0        1 = every 256 passes one line in System\GD3D11\SunShadowModels.log: models in
 //                  range, how many are NPCs / indoors, how many were drawn, CPU time of the
 //                  loop. Nothing is measured with Stats=0.
@@ -26,6 +32,7 @@
 namespace SunShadowModels {
 struct Settings {
     int skipIndoor = 0; // 0 original, 1 all indoor models, 2 indoor models that are not NPCs
+    bool nearList = false;
     bool stats = false;
     std::string logPath;
 };
@@ -43,6 +50,7 @@ inline const Settings& Get() {
         const std::string ini = dir + "UserSettings.ini";
         const UINT skip = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 0, ini.c_str() );
         r.skipIndoor = skip <= 2 ? static_cast<int>( skip ) : 0;
+        r.nearList = GetPrivateProfileIntA( "SunShadowModels", "NearList", 0, ini.c_str() ) != 0;
         r.stats = GetPrivateProfileIntA( "SunShadowModels", "Stats", 0, ini.c_str() ) != 0;
         r.logPath = dir + "SunShadowModels.log";
         return r;
@@ -52,7 +60,7 @@ inline const Settings& Get() {
 
 /** Counters of one pass (only filled with Stats=1) */
 struct Pass {
-    unsigned listed = 0;     // all skeletal models the renderer knows
+    unsigned listed = 0;     // models the loop looked at (all known ones, or the NearList candidates)
     unsigned inRange = 0;    // passed the original checks (visual, not a ghost, distance)
     unsigned npcs = 0;       // of inRange: NPCs (the rest are mobs / other models)
     unsigned indoor = 0;     // of inRange: IsIndoorVob
@@ -86,11 +94,11 @@ inline void Report( const Pass& p ) {
     if ( FILE* f = _fsopen( s.logPath.c_str(), "a", _SH_DENYWR ) ) {
         SYSTEMTIME t;
         GetLocalTime( &t );
-        fprintf( f, "%02u:%02u:%02u per pass (256 passes): models known %.0f, in range %.1f (NPCs %.1f, other %.1f), "
-                    "indoors %.1f (NPCs %.1f, other %.1f), drawn %.1f, loop %.3f ms, SkipIndoor=%d\n",
+        fprintf( f, "%02u:%02u:%02u per pass (256 passes): models checked %.0f, in range %.1f (NPCs %.1f, other %.1f), "
+                    "indoors %.1f (NPCs %.1f, other %.1f), drawn %.1f, loop %.3f ms, SkipIndoor=%d NearList=%d\n",
             t.wHour, t.wMinute, t.wSecond, sum.listed / n, sum.inRange / n, sum.npcs / n, (sum.inRange - sum.npcs) / n,
             sum.indoor / n, sum.indoorNpcs / n, (sum.indoor - sum.indoorNpcs) / n, sum.drawn / n,
-            sum.ticks * 1000.0 / freq.QuadPart / n, s.skipIndoor );
+            sum.ticks * 1000.0 / freq.QuadPart / n, s.skipIndoor, s.nearList ? 1 : 0 );
         fclose( f );
     }
     sum = Sum();

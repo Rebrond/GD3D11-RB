@@ -625,6 +625,9 @@ void GothicAPI::ResetVobs() {
     }
     SkeletalMeshVobs.clear();
     AnimatedSkeletalVobs.clear();
+    ++SkeletalVobListVersion; // SunShadowModels NearList: every info object was freed
+    SunShadowLists.nearStatic.clear();
+    SunShadowLists.live.clear();
 
     // Delete light vobs
     for ( auto const& it : VobLightMap ) {
@@ -1742,6 +1745,7 @@ void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
         if ( (*vit)->Vob == vob ) {
             //SkeletalVobInfo* vi = *vit;
             SkeletalMeshVobs.erase( vit );
+            ++SkeletalVobListVersion; // SunShadowModels NearList
             break;
         }
     }
@@ -1770,6 +1774,7 @@ void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
     }
     auto svit = SkeletalVobMap.find( vob );
     if ( svit != SkeletalVobMap.end() ) {
+        ++SkeletalVobListVersion; // SunShadowModels NearList: the info object is freed here
         delete (*svit).second;
         SkeletalVobMap.erase( svit );
     }
@@ -1925,6 +1930,7 @@ void GothicAPI::OnAddVob( zCVob* vob, zCWorld* world ) {
             // Check for mainworld
             if ( world == oCGame::GetGame()->_zCSession_world ) {
                 SkeletalMeshVobs.push_back( vi );
+                ++SkeletalVobListVersion; // SunShadowModels NearList
                 SkeletalVobMap[vob] = vi;
 
                 // If this can be animated, put it into another map as well
@@ -3663,6 +3669,7 @@ void GothicAPI::MoveVobFromBspToDynamic( SkeletalVobInfo* vob ) {
     }
 
     parentBspNodes.clear();
+    ++SkeletalVobListVersion; // SunShadowModels NearList: this model may move from now on
 
     AnimatedSkeletalVobs.push_back( vob );
 }
@@ -4136,6 +4143,7 @@ void GothicAPI::BuildBspVobMapCacheHelper( zCBspBase* base ) {
                 if ( v ) {
                     // Only add once
                     if ( std::find( bvi.Mobs.begin(), bvi.Mobs.end(), v ) == bvi.Mobs.end() ) {
+                        ++SkeletalVobListVersion; // SunShadowModels NearList: placed in the BSP tree
                         v->ParentBSPNodes.push_back( &bvi );
                         bvi.Mobs.push_back( v );
                     }
@@ -4340,6 +4348,36 @@ void GothicAPI::ResetVobFrameStats( std::list<VobInfo*>& vobs ) {
     for ( auto&& it : vobs ) {
         it->VisibleInRenderPass = false;
     }
+}
+
+/** SunShadowModels NearList, see GothicAPI.h */
+const GothicAPI::SunShadowModelLists& XM_CALLCONV GothicAPI::GetSunShadowModelLists( FXMVECTOR position, float radius ) {
+    // A static model within 'radius' of 'position' is within radius + kMargin of the cached
+    // centre as long as 'position' is within kMargin of that centre.
+    static const float kMargin = 1500.0f;
+    float moved;
+    XMStoreFloat( &moved, XMVector3Length( position - XMLoadFloat3( &SunShadowListsCenter ) ) );
+    if ( SunShadowListsVersion == SkeletalVobListVersion && SunShadowListsRadius == radius && moved <= kMargin ) {
+        return SunShadowLists;
+    }
+
+    SunShadowLists.nearStatic.clear();
+    SunShadowLists.live.clear();
+    const float reach = radius + kMargin;
+    for ( SkeletalVobInfo* vi : SkeletalMeshVobs ) {
+        if ( vi->ParentBSPNodes.empty() ) {
+            // not placed in the BSP tree: it may move without notice, test it every frame
+            SunShadowLists.live.push_back( vi );
+            continue;
+        }
+        float dist;
+        XMStoreFloat( &dist, XMVector3Length( vi->Vob->GetPositionWorldXM() - position ) );
+        if ( dist <= reach ) SunShadowLists.nearStatic.push_back( vi );
+    }
+    XMStoreFloat3( &SunShadowListsCenter, position );
+    SunShadowListsRadius = radius;
+    SunShadowListsVersion = SkeletalVobListVersion;
+    return SunShadowLists;
 }
 
 /** Sets the currently bound texture */
