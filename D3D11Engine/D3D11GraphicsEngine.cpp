@@ -1,5 +1,6 @@
 #include "D3D11GraphicsEngine.h"
 #include "SunShadowModels.h"
+#include "SunShadowView.h"
 
 #include "AlignedAllocator.h"
 #include "BaseAntTweakBar.h"
@@ -4427,7 +4428,10 @@ void D3D11GraphicsEngine::UpdateMorphMeshVisual() {
 
     for ( auto const& staticMeshVisual : staticMeshVisuals ) {
         if ( !staticMeshVisual.second->MorphMeshVisual ) continue;
-        if ( staticMeshVisual.second->Instances.empty() ) continue;
+        // SunShadowView AllAround: a visual drawn only into the sun shadow (outside the view) is
+        // animated too, else it would cast its last shape (original: visible instances only;
+        // ShadowRangeInstances is only filled with AllAround or OcclusionFix ShadowCasters)
+        if ( staticMeshVisual.second->Instances.empty() && staticMeshVisual.second->ShadowRangeInstances.empty() ) continue;
         WorldConverter::UpdateMorphMeshVisual( staticMeshVisual.second->MorphMeshVisual, staticMeshVisual.second );
     }
 }
@@ -5311,11 +5315,9 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     XMVECTOR dir =
         XMLoadFloat3( Engine::GAPI->GetSky()->GetAtmosphereCB().AC_LightPos.toXMFLOAT3() );
 
-    // Update dir
-    if ( Engine::GAPI->GetRendererState().RendererSettings.SmoothShadowCameraUpdate ) {
-        XMVECTOR scale = XMVectorReplicate( 500.f );
-        dir = XMVectorDivide( _mm_cvtepi32_ps( _mm_cvtps_epi32( XMVectorMultiply( dir, scale ) ) ), scale );
-    }
+    // Update dir (SunShadowView::RenderDirection = the original quantization, shared with the
+    // AllAround collection so both use the same direction)
+    dir = SunShadowView::RenderDirection( dir, Engine::GAPI->GetRendererState().RendererSettings.SmoothShadowCameraUpdate );
 
     static XMVECTOR oldP = XMVectorZero();
     XMVECTOR WorldShadowCP;
@@ -5334,6 +5336,49 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
         WorldShadowCP = oldP;
     }
 
+    // SunShadowView TexelSnap: move the centre onto the texel grid of the sun's view, so a
+    // re-centre shifts the shadow map by whole texels and the shadows stay in place. One basis
+    // (as XMMatrixLookToLH builds it: look = -dir, right = up x look, up = look x right) is used
+    // both to snap the centre and to build the view matrix, whose x/y translations are set
+    // directly to the snapped values (multiples of the texel = ortho width / map size =
+    // WorldShadowRangeScale; the map's half width is a whole number of texels), so the texel
+    // edges keep their world position without rounding through large positions.
+    bool snappedView = false;
+    XMMATRIX snapView = XMMatrixIdentity();
+    if ( SunShadowView::Get().texelSnap ) {
+        const float texel = Engine::GAPI->GetRendererState().RendererSettings.WorldShadowRangeScale;
+        float dirLen;
+        XMStoreFloat( &dirLen, XMVector3Length( dir ) );
+        if ( texel > 0.0f && dirLen > 1e-4f ) {
+            const XMVECTOR look = XMVectorScale( XMVectorNegate( dir ), 1.0f / dirLen );
+            XMVECTOR right = XMVector3Cross( XMVectorSet( 0, 1, 0, 0 ), look );
+            float rightLen;
+            XMStoreFloat( &rightLen, XMVector3Length( right ) );
+            if ( rightLen > 1e-4f ) {  // sun straight overhead: no stable axes, keep the original
+                right = XMVectorScale( right, 1.0f / rightLen );
+                const XMVECTOR up = XMVector3Cross( look, right );
+                float pr, pu, pf;
+                XMStoreFloat( &pr, XMVector3Dot( WorldShadowCP, right ) );
+                XMStoreFloat( &pu, XMVector3Dot( WorldShadowCP, up ) );
+                XMStoreFloat( &pf, XMVector3Dot( WorldShadowCP, look ) );
+                const float sr = floorf( pr / texel + 0.5f ) * texel;
+                const float su = floorf( pu / texel + 0.5f ) * texel;
+                WorldShadowCP = XMVectorAdd( WorldShadowCP,
+                    XMVectorAdd( XMVectorScale( right, sr - pr ), XMVectorScale( up, su - pu ) ) );
+                // Eye = centre + dir * 10000 (as below): view z of a point = dot(P, look) - (pf - 10000 * dirLen)
+                XMFLOAT3 r, u, l;
+                XMStoreFloat3( &r, right );
+                XMStoreFloat3( &u, up );
+                XMStoreFloat3( &l, look );
+                snapView = XMMATRIX( r.x, u.x, l.x, 0.0f,
+                                     r.y, u.y, l.y, 0.0f,
+                                     r.z, u.z, l.z, 0.0f,
+                                     -sr, -su, -(pf - 10000.0f * dirLen), 1.0f );
+                snappedView = true;
+            }
+        }
+    }
+
     // Set the camera height to the highest point in this section
     FXMVECTOR p = WorldShadowCP + dir * 10000.0f;
 
@@ -5341,7 +5386,8 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
 
     // Create shadowmap view-matrix
     static const XMVECTORF32 c_XM_Up = { { { 0, 1, 0, 0 } } };
-    XMMATRIX crViewRepl = XMMatrixTranspose( XMMatrixLookAtLH( p, lookAt, c_XM_Up ) );
+    XMMATRIX crViewRepl = snappedView ? XMMatrixTranspose( snapView )
+                                      : XMMatrixTranspose( XMMatrixLookAtLH( p, lookAt, c_XM_Up ) );
 
     XMMATRIX crProjRepl =
         XMMatrixTranspose( XMMatrixOrthographicLH(

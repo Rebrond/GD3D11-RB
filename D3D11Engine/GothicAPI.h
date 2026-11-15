@@ -180,6 +180,8 @@ struct TransparencyVobInfo {
     VobInfo* normalVob;
 };
 
+namespace SunShadowView { struct Walk; }
+
 class GothicAPI {
     friend static void ProcessVobAnimation( zCVob* vob, zTAnimationMode aniMode, VobInstanceInfo& vobInstance );
     friend void CVVH_AddNotDrawnVobToList( std::vector<VobInfo*>& target, std::vector<VobInfo*>& source, float dist );
@@ -753,6 +755,15 @@ private:
     void FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible );
     std::vector<VobInfo*> ShadowOnlyVobs;
     bool ShadowRangesBuiltFlag = false;
+
+    /** SunShadowView AllAround: walks the tree with node boxes stretched by w.extrude (sun shadow
+        direction * ShadowLength) against the camera frustum and adds the outdoor vobs whose shadow
+        can reach the view to ShadowOnlyVobs. w.nodes counts visited nodes (statistics). */
+    void CollectSunShadowVobsHelper( BspInfo* base, int clipFlags, SunShadowView::Walk& w );
+    /** SunShadowView AllAround ran in this collection: the shadow ranges are built from it */
+    bool SunShadowAllAroundThisFrame = false;
+    /** Shadow-only vobs pushed by the last FinalizeShadowOnlyVobs (statistics) */
+    unsigned SunShadowAddedLastFinalize = 0;
 
     /** Applys the suppressed textures */
     void ApplySuppressedSectionTextures();

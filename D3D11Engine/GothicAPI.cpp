@@ -3,6 +3,7 @@
 #include <sstream>
 #include "pch.h"
 #include "OcclusionFix.h"
+#include "SunShadowView.h"
 #include "GothicAPI.h"
 #include "Engine.h"
 #include "BaseGraphicsEngine.h"
@@ -3596,8 +3597,46 @@ void GothicAPI::CollectVisibleVobs( std::vector<VobInfo*>& vobs, std::vector<Vob
         }
     }
 
+    // SunShadowView AllAround: after every visible vob (tree and dynamically added) is flagged, add
+    // the outdoor vobs outside the view whose sun shadow can fall into it. Only while the sun
+    // shadow map of an outdoor world is really drawn (same conditions as RenderShadowmaps).
+    // Dynamically added vobs need nothing extra: the loop above takes them without a view test.
+    SunShadowAllAroundThisFrame = false;
+    const SunShadowView::Settings& ssv = SunShadowView::Get();
+    SunShadowView::Frame ssvFrame;
+    LARGE_INTEGER ssvT0 = {};
+    if ( ssv.allAround && RendererState.RendererSettings.DrawVOBs && RendererState.RendererSettings.EnableShadows &&
+         RendererState.RendererSettings.DrawShadowGeometry && GetSky()->GetAtmoshpereSettings().LightDirection.y > 0.0f &&
+         zCCamera::GetCamera() && LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR ) {
+        if ( ssv.stats ) QueryPerformanceCounter( &ssvT0 );
+        SunShadowView::Walk w;
+        w.camPos = GetCameraPosition();
+        // The direction the shadow map is rendered with (DrawLighting); the shadow falls away from the sun
+        const XMVECTOR dir = SunShadowView::RenderDirection( XMLoadFloat3( GetSky()->GetAtmosphereCB().AC_LightPos.toXMFLOAT3() ),
+            RendererState.RendererSettings.SmoothShadowCameraUpdate );
+        XMStoreFloat3( &w.extrude, XMVectorScale( XMVector3Normalize( dir ), -ssv.shadowLength ) );
+        w.outdoorDist = RendererState.RendererSettings.OutdoorVobDrawRadius;
+        w.smallDist = RendererState.RendererSettings.OutdoorSmallVobDrawRadius;
+        w.yMaxWorld = LoadedWorldInfo->BspTree->GetRootNode()->BBox3D.Max.y;
+        w.margin = 50.0f;
+        w.camera = zCCamera::GetCamera();
+        CollectSunShadowVobsHelper( root, 63, w );
+        ssvFrame.nodes = w.nodes;
+        SunShadowAllAroundThisFrame = true;
+    }
+
     // After every visible vob (tree and dynamically added) is flagged
     FinalizeShadowOnlyVobs( vobs );
+    if ( SunShadowAllAroundThisFrame && ssv.stats ) {
+        LARGE_INTEGER t1;
+        QueryPerformanceCounter( &t1 );
+        ssvFrame.ticks = t1.QuadPart - ssvT0.QuadPart;
+        for ( VobInfo* it : vobs ) {
+            if ( !it->IsIndoorVob && it->VisualInfo ) ++ssvFrame.visibleOutdoor;
+        }
+        ssvFrame.added = SunShadowAddedLastFinalize;
+        SunShadowView::Report( ssvFrame );
+    }
 
 #ifdef BUILD_GOTHIC_1_08k
     // TODO: See above for info on this
@@ -3844,6 +3883,40 @@ void GothicAPI::CollectShadowOnlyVobsHelper( BspInfo* base, int clipFlags ) {
     CollectShadowOnlyVobsHelper( base->Back, clipFlags );
 }
 
+void GothicAPI::CollectSunShadowVobsHelper( BspInfo* base, int clipFlags, SunShadowView::Walk& w ) {
+    if ( !base || !base->OriginalNode )
+        return;
+    ++w.nodes;
+    const zTBBox3D& ob = base->OriginalNode->BBox3D;
+    const float dist = Toolbox::ComputePointAABBDistance( w.camPos, ob.Min, ob.Max );
+    // Same draw radius as the main collection
+    if ( dist >= w.outdoorDist )
+        return;
+    if ( clipFlags > 0 ) {
+        // The node box as in CollectVisibleVobsHelper (top raised to the camera height), then
+        // stretched along the shadow direction: the box of everything its vobs can shade. Assumes (engine
+        // side, not checked here) a vob is listed in every leaf its box touches, as the main pass does.
+        zTBBox3D box = ob;
+        box.Max.y = std::max( std::min( w.yMaxWorld, w.camPos.y ), ob.Max.y );
+        box.Min.x = std::min( box.Min.x, ob.Min.x + w.extrude.x ) - w.margin;
+        box.Min.y = std::min( box.Min.y, ob.Min.y + w.extrude.y ) - w.margin;
+        box.Min.z = std::min( box.Min.z, ob.Min.z + w.extrude.z ) - w.margin;
+        box.Max.x = std::max( box.Max.x, ob.Max.x + w.extrude.x ) + w.margin;
+        box.Max.y = std::max( box.Max.y, ob.Max.y + w.extrude.y ) + w.margin;
+        box.Max.z = std::max( box.Max.z, ob.Max.z + w.extrude.z ) + w.margin;
+        if ( w.camera->BBox3DInFrustum( box, clipFlags ) == ZTCAM_CLIPTYPE_OUT )
+            return;
+    }
+    if ( base->OriginalNode->IsLeaf() ) {
+        if ( dist < w.smallDist )
+            CVVH_AddShadowOnlyCandidates( ShadowOnlyVobs, base->SmallVobs, w.smallDist );
+        CVVH_AddShadowOnlyCandidates( ShadowOnlyVobs, base->Vobs, w.outdoorDist );
+        return;
+    }
+    CollectSunShadowVobsHelper( base->Front, clipFlags, w );
+    CollectSunShadowVobsHelper( base->Back, clipFlags, w );
+}
+
 // Same instance data as CVVH_AddNotDrawnVobToList builds for the main pass
 static void CVVH_PushShadowRangeInstance( VobInfo* it ) {
     VobInstanceInfo vii;
@@ -3861,9 +3934,11 @@ static void CVVH_PushShadowRangeInstance( VobInfo* it ) {
 
 void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
     ShadowRangesBuiltFlag = false;
+    SunShadowAddedLastFinalize = 0;
     for ( VobInfo* it : ShadowOnlyVobs ) it->ShadowOnlyCandidate = false;
-    if ( !RendererState.RendererSettings.EnableOcclusionCulling || !OcclusionFix::Get().shadowCasters ||
-         !RendererState.RendererSettings.DrawVOBs ) {
+    // Ranges for OcclusionFix ShadowCasters (occlusion on) or SunShadowView AllAround
+    const bool occlusionRanges = RendererState.RendererSettings.EnableOcclusionCulling && OcclusionFix::Get().shadowCasters;
+    if ( !(occlusionRanges || SunShadowAllAroundThisFrame) || !RendererState.RendererSettings.DrawVOBs ) {
         ShadowOnlyVobs.clear();
         return;
     }
@@ -3872,8 +3947,10 @@ void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
         if ( !it->IsIndoorVob && it->VisualInfo ) CVVH_PushShadowRangeInstance( it );
     }
     for ( VobInfo* it : ShadowOnlyVobs ) {
-        if ( !it->VisibleInRenderPass )  // else also in a visible node: already in the range above
+        if ( !it->VisibleInRenderPass ) {  // else also in a visible node: already in the range above
             CVVH_PushShadowRangeInstance( it );
+            ++SunShadowAddedLastFinalize;
+        }
     }
     ShadowOnlyVobs.clear();
     ShadowRangesBuiltFlag = true;
