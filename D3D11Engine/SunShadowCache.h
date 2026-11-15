@@ -21,6 +21,12 @@
 //                      Original rule (always used with Enabled=0): ~200 units. 200..6000.
 //   WindVobsInCache=0  1 = vobs with wind / player-bending animation (plants, some trees) are
 //                      cached too: cheaper, but their shadow stops swaying. 0 = drawn every frame.
+//   FadeMs=500         when the quantized sun direction steps (the shadows move; with a low sun
+//                      the end of a long shadow jumps up to 1-2 m), the old and the new shadow map
+//                      are cross-faded over this many milliseconds instead of switching at once.
+//                      During the fade the moving casters are also drawn into the old map and the
+//                      lighting samples both maps. 0 = switch at once (original look). 0..3000.
+//                      Two more depth textures of the map size (D16: 4096 -> 2 x 32 MB).
 //   Stats=0            1 = every 256 frames one line in System\GD3D11\SunShadowCache.log: how many
 //                      frames used / built the cache or were drawn fully, vobs in the cache and in
 //                      the per-frame part, refresh reasons. Nothing is counted with Stats=0.
@@ -42,6 +48,7 @@ struct Settings {
     bool enabled = false;
     float recenterDistance = 1500.0f;
     bool windVobsInCache = false;
+    float fadeTime = 0.5f;   // seconds; 0 = no cross-fade
     bool stats = false;
     std::string logPath;
 };
@@ -62,6 +69,8 @@ inline const Settings& Get() {
         d = d < 200 ? 200 : (d > 6000 ? 6000 : d);
         r.recenterDistance = static_cast<float>( d );
         r.windVobsInCache = GetPrivateProfileIntA( "SunShadowCache", "WindVobsInCache", 0, ini.c_str() ) != 0;
+        UINT fade = GetPrivateProfileIntA( "SunShadowCache", "FadeMs", 500, ini.c_str() );
+        r.fadeTime = (fade > 3000 ? 3000 : fade) / 1000.0f;
         r.stats = GetPrivateProfileIntA( "SunShadowCache", "Stats", 0, ini.c_str() ) != 0;
         r.logPath = dir + "SunShadowCache.log";
         return r;
@@ -113,6 +122,7 @@ struct State {
     unsigned buildRetries = 0;    // BUILDs repeated because a texture was still loading
     unsigned retriedBuilds = 0;   // statistics
     unsigned watchInvalidations = 0; // statistics: changes found by the watch list
+    unsigned fades = 0;           // statistics: cross-fades started
     unsigned long long builtStaticVobs = 0;
     unsigned frames = 0;
 };
@@ -145,10 +155,11 @@ inline void ReportFrame() {
         GetLocalTime( &t );
         fprintf( f, "%02u:%02u:%02u 256 frames: cache used %u, built %u, full draw %u, off %u; refresh for new view %u, "
                     "for changed world %u; per frame static vobs in ranges %.1f, per-frame (moving) vobs %.1f; "
-                    "vobs per built cache %.0f, builds repeated for loading textures %u, changes found by the watch list %u\n",
+                    "vobs per built cache %.0f, builds repeated for loading textures %u, changes found by the watch list %u, "
+                    "fades %u\n",
             t.wHour, t.wMinute, t.wSecond, c.framesUse, c.framesBuild, c.framesFull, c.framesOff, c.refreshView,
             c.refreshVersion, c.staticVobs / n, c.dynamicVobs / n, c.builds ? double( c.builtStaticVobs ) / c.builds : 0.0,
-            c.retriedBuilds, c.watchInvalidations );
+            c.retriedBuilds, c.watchInvalidations, c.fades );
         fclose( f );
     }
     c.framesUse = c.framesBuild = c.framesFull = c.framesOff = 0;
@@ -158,6 +169,7 @@ inline void ReportFrame() {
     c.builtStaticVobs = 0;
     c.retriedBuilds = 0;
     c.watchInvalidations = 0;
+    c.fades = 0;
     c.frames = 0;
 }
 }

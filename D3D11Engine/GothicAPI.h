@@ -778,6 +778,18 @@ private:
     std::vector<VobInfo*> SunShadowWatchCached, SunShadowWatchHidden;
     size_t SunShadowWatchPos = 0;
     void CheckSunShadowWatch();
+    /** The last full collection's watch data; becomes the watch list only when its BUILD made
+        the cache valid (a collection that is never built must not replace the list) */
+    std::vector<VobInfo*> SunShadowWatchCachedPending, SunShadowWatchHiddenPending;
+public:
+    void CommitSunShadowWatch() {
+        SunShadowWatchCached.swap( SunShadowWatchCachedPending );
+        SunShadowWatchHidden.swap( SunShadowWatchHiddenPending );
+        SunShadowWatchCachedPending.clear();
+        SunShadowWatchHiddenPending.clear();
+        SunShadowWatchPos = 0;
+    }
+private:
 
     /** Applys the suppressed textures */
     void ApplySuppressedSectionTextures();

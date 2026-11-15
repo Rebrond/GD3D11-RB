@@ -389,7 +389,7 @@ protected:
     /** SunShadowCache: copy of the static part of the sun shadow map (same description) */
     Microsoft::WRL::ComPtr<ID3D11Texture2D> SunShadowCacheTex;
     /** SunShadowCache: what the sun pass of RenderShadowmaps does this frame (set by DrawLighting) */
-    enum { SSC_PLAN_OFF = 0, SSC_PLAN_FULL, SSC_PLAN_BUILD, SSC_PLAN_USE };
+    enum { SSC_PLAN_OFF = 0, SSC_PLAN_FULL, SSC_PLAN_BUILD, SSC_PLAN_USE, SSC_PLAN_PREV };
     int SunShadowPlan = SSC_PLAN_OFF;
     /** SunShadowCache: which part DrawWorldAround (section range) draws: all / static / moving */
     enum { SSC_PHASE_ALL = 0, SSC_PHASE_STATIC, SSC_PHASE_DYNAMIC };
@@ -401,6 +401,14 @@ protected:
     /** SunShadowCache: the exact shadow camera (matrices) the cache was built with */
     XMFLOAT4X4 SunShadowCacheView, SunShadowCacheProj;
     XMFLOAT3 SunShadowCachePos, SunShadowCacheLookAt;
+    /** SunShadowCache cross-fade: static part of the previous direction, the previous full map
+        (static copy + moving casters, redrawn every fading frame) and its camera */
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> SunShadowPrevStaticTex;
+    std::unique_ptr<RenderToDepthStencilBuffer> SunShadowPrevMap;
+    XMFLOAT4X4 SunShadowPrevView, SunShadowPrevProj;
+    XMFLOAT3 SunShadowPrevPos, SunShadowPrevLookAt, SunShadowPrevCenter;
+    float SunShadowFadeLeft = 0.0f;
+    bool EnsureSunShadowFadeResources();
 
     /** Modulate Quad Marks */
     std::vector<std::pair<zCQuadMark*, const QuadMarkInfo*>> MulQuadMarks;

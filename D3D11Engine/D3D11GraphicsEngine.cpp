@@ -5245,6 +5245,35 @@ BaseLineRenderer* D3D11GraphicsEngine::GetLineRenderer() {
 }
 
 /** Applys the lighting to the scene */
+/** SunShadowCache cross-fade: previous static texture + previous full map like WorldShadowmap1 */
+bool D3D11GraphicsEngine::EnsureSunShadowFadeResources() {
+    if ( !WorldShadowmap1 || !WorldShadowmap1->GetTexture() ) return false;
+    D3D11_TEXTURE2D_DESC want;
+    WorldShadowmap1->GetTexture()->GetDesc( &want );
+    if ( SunShadowPrevStaticTex ) {
+        D3D11_TEXTURE2D_DESC have;
+        SunShadowPrevStaticTex->GetDesc( &have );
+        if ( have.Width != want.Width || have.Height != want.Height || have.Format != want.Format ) SunShadowPrevStaticTex.Reset();
+    }
+    if ( !SunShadowPrevStaticTex &&
+         FAILED( GetDevice()->CreateTexture2D( &want, nullptr, SunShadowPrevStaticTex.ReleaseAndGetAddressOf() ) ) ) {
+        SunShadowPrevStaticTex.Reset();
+        return false;
+    }
+    if ( !SunShadowPrevMap || SunShadowPrevMap->GetSizeX() != want.Width ) {
+        HRESULT hr = S_OK;
+        SunShadowPrevMap = std::make_unique<RenderToDepthStencilBuffer>(
+            GetDevice().Get(), want.Width, want.Height, DXGI_FORMAT_R16_TYPELESS, &hr, DXGI_FORMAT_D16_UNORM,
+            DXGI_FORMAT_R16_UNORM );
+        if ( FAILED( hr ) || !SunShadowPrevMap->GetTexture() || !SunShadowPrevMap->GetShaderResView() ||
+             !SunShadowPrevMap->GetDepthStencilView() ) {
+            SunShadowPrevMap.reset();
+            return false;
+        }
+    }
+    return true;
+}
+
 /** SunShadowCache: a texture with the description of WorldShadowmap1 (copy source / target) */
 bool D3D11GraphicsEngine::EnsureSunShadowCacheTexture() {
     if ( !WorldShadowmap1 || !WorldShadowmap1->GetTexture() ) return false;
@@ -5458,15 +5487,28 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             k.size = WorldShadowmap1->GetSizeX();
             k.scale = Engine::GAPI->GetRendererState().RendererSettings.WorldShadowRangeScale;
             k.flags = SunShadowCache::RenderFlags( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh );
+            // Cross-fade: one direction change at a time. While a fade runs, a new sun direction is
+            // neither requested nor built (the cached camera stays); it is requested after the fade.
+            const bool fading = SunShadowFadeLeft > 0.0f;
+            auto newDir = [&]( const SunShadowCache::Key& a ) {
+                return a.dir.x != ssc.validKey.dir.x || a.dir.y != ssc.validKey.dir.y || a.dir.z != ssc.validKey.dir.z;
+            };
             auto request = [&]( bool newView ) {
+                SunShadowCache::Key rk = k;
+                if ( fading && ssc.valid && newDir( k ) ) {
+                    if ( ssc.validVersion == ssc.staticVersion ) return;  // only the direction: after the fade
+                    rk.dir = ssc.validKey.dir;  // the world changed: refresh now, keeping the held direction
+                    newView = false;
+                }
                 if ( !ssc.requested && sscs.stats ) {
                     if ( newView ) ++ssc.refreshView;
                     else ++ssc.refreshVersion;
                 }
                 ssc.requested = true;
-                ssc.requestKey = k;
+                ssc.requestKey = rk;
             };
-            if ( ssc.fullCollected && ssc.collectedVersion == ssc.staticVersion && ssc.collectedKey.SameMap( k ) ) {
+            if ( ssc.fullCollected && ssc.collectedVersion == ssc.staticVersion && ssc.collectedKey.SameMap( k ) &&
+                 !(fading && ssc.valid && newDir( ssc.collectedKey )) ) {
                 // This frame's ranges hold the full static set of the collected view: build it with
                 // that view (also when the wanted view moved on meanwhile; then ask for that one)
                 SunShadowPlan = SSC_PLAN_BUILD;
@@ -5500,6 +5542,31 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             if ( FeatureLevel10Compatibility ) ssc.valid = false;
         }
         if ( sscs.enabled && sscs.stats ) SunShadowCache::ReportFrame();
+
+        // Cross-fade: runs only while the cache is in use; a BUILD for a new sun direction keeps
+        // the replaced static part and its camera as the "previous" map
+        if ( SunShadowFadeLeft > 0.0f ) SunShadowFadeLeft -= Engine::GAPI->GetFrameTimeSec();
+        if ( SunShadowPlan != SSC_PLAN_USE && SunShadowPlan != SSC_PLAN_BUILD ) SunShadowFadeLeft = 0.0f;
+        if ( SunShadowPlan == SSC_PLAN_BUILD && sscs.fadeTime > 0.0f && ssc.valid && ssc.validKey.SameMap( sscBuildKey ) &&
+             (ssc.validKey.dir.x != sscBuildKey.dir.x || ssc.validKey.dir.y != sscBuildKey.dir.y ||
+              ssc.validKey.dir.z != sscBuildKey.dir.z) ) {
+            if ( EnsureSunShadowFadeResources() ) {
+                std::swap( SunShadowCacheTex, SunShadowPrevStaticTex );  // the old static part becomes "previous"
+                SunShadowPrevView = SunShadowCacheView;
+                SunShadowPrevProj = SunShadowCacheProj;
+                SunShadowPrevPos = SunShadowCachePos;
+                SunShadowPrevLookAt = SunShadowCacheLookAt;
+                SunShadowPrevCenter = ssc.validKey.center;
+                SunShadowFadeLeft = sscs.fadeTime;
+                if ( sscs.stats ) ++ssc.fades;
+                if ( !EnsureSunShadowCacheTexture() ) {
+                    // no texture to build into: draw everything this frame (the full set is in A)
+                    SunShadowPlan = SSC_PLAN_FULL;
+                    SunShadowFadeLeft = 0.0f;
+                    ssc.valid = false;  // the swapped-in texture holds no cache
+                }
+            }
+        }
     }
 
     // Set the camera height to the highest point in this section
@@ -5547,6 +5614,7 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             ssc.validKey = sscBuildKey;
             ssc.validVersion = ssc.collectedVersion;
             ssc.validCollectionId = ssc.collectionId;
+            Engine::GAPI->CommitSunShadowWatch();  // the watch list of the set now in the cache
             SunShadowCacheView = cr.ViewReplacement;
             SunShadowCacheProj = cr.ProjectionReplacement;
             SunShadowCachePos = cr.PositionReplacement;
@@ -5566,6 +5634,21 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             } else {
                 ssc.buildRetries = 0;
             }
+        }
+        // SunShadowCache cross-fade: previous map = previous static part + this frame's moving
+        // casters, drawn with the previous camera
+        if ( SunShadowFadeLeft > 0.0f && SunShadowPrevMap && SunShadowPrevStaticTex ) {
+            CameraReplacement pcr = cr;
+            pcr.ViewReplacement = SunShadowPrevView;
+            pcr.ProjectionReplacement = SunShadowPrevProj;
+            pcr.PositionReplacement = SunShadowPrevPos;
+            pcr.LookAtReplacement = SunShadowPrevLookAt;
+            Engine::GAPI->SetCameraReplacementPtr( &pcr );
+            const int mainPlan = SunShadowPlan;
+            SunShadowPlan = SSC_PLAN_PREV;
+            RenderShadowmaps( XMLoadFloat3( &SunShadowPrevCenter ), SunShadowPrevMap.get(), true );
+            SunShadowPlan = mainPlan;
+            Engine::GAPI->SetCameraReplacementPtr( &cr );
         }
     } else if ( Engine::GAPI->GetRendererState().RendererSettings.EnableShadows ) {
         // We need to clear shadowmap to avoid some glitches in indoor locations
@@ -5793,6 +5876,14 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
 
     scb.SQ_ShadowView = cr.ViewReplacement;
     scb.SQ_ShadowProj = cr.ProjectionReplacement;
+    // SunShadowCache cross-fade: previous map weight eases from 1 to 0
+    scb.SQ_ShadowFade = 0.0f;
+    if ( SunShadowFadeLeft > 0.0f && SunShadowPrevMap && SunShadowCache::Get().fadeTime > 0.0f ) {
+        const float t = std::min( 1.0f, SunShadowFadeLeft / SunShadowCache::Get().fadeTime );
+        scb.SQ_ShadowFade = t * t * (3.0f - 2.0f * t);
+        scb.SQ_ShadowViewPrev = SunShadowPrevView;
+        scb.SQ_ShadowProjPrev = SunShadowPrevProj;
+    }
     scb.SQ_ShadowmapSize = static_cast<float>(WorldShadowmap1->GetSizeX());
 
     // Get rain matrix
@@ -5830,6 +5921,7 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     ActiveVS->GetConstantBuffer()[0]->BindToVertexShader( 0 );
 
     WorldShadowmap1->BindToPixelShader( GetContext().Get(), 3 );
+    if ( scb.SQ_ShadowFade > 0.0f ) SunShadowPrevMap->BindToPixelShader( GetContext().Get(), 8 );
 
     if ( Effects->GetRainShadowmap() )
         Effects->GetRainShadowmap()->BindToPixelShader( GetContext().Get(), 4 );
@@ -5971,6 +6063,7 @@ void XM_CALLCONV D3D11GraphicsEngine::RenderShadowmaps( FXMVECTOR cameraPosition
 
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
     Context->PSSetShaderResources( 3, 1, srv.GetAddressOf() );
+    Context->PSSetShaderResources( 8, 1, srv.GetAddressOf() );  // SunShadowCache: previous map
 
     if ( !debugRTV.Get() ) {
         Context->OMSetRenderTargets( 0, nullptr, dsvOverwrite.Get() );
@@ -5989,12 +6082,20 @@ void XM_CALLCONV D3D11GraphicsEngine::RenderShadowmaps( FXMVECTOR cameraPosition
         Engine::GAPI->GetRendererState().RendererSettings.DrawShadowGeometry &&
         Engine::GAPI->GetRendererState().RendererSettings.EnableShadows) ) {
         // SunShadowCache (sun map only): copy / build the cached static part
-        const int plan = (target == WorldShadowmap1.get()) ? SunShadowPlan : SSC_PLAN_OFF;
+        const int plan = (target == WorldShadowmap1.get() && SunShadowPlan != SSC_PLAN_PREV) ? SunShadowPlan
+                       : (SunShadowPrevMap && target == SunShadowPrevMap.get() && SunShadowPlan == SSC_PLAN_PREV) ? SSC_PLAN_PREV
+                       : SSC_PLAN_OFF;
         auto rebind = [&]() {
             if ( !debugRTV.Get() ) Context->OMSetRenderTargets( 0, nullptr, dsvOverwrite.Get() );
             else Context->OMSetRenderTargets( 1, debugRTV.GetAddressOf(), dsvOverwrite.Get() );
         };
-        if ( plan == SSC_PLAN_USE ) {
+        if ( plan == SSC_PLAN_PREV ) {
+            Context->OMSetRenderTargets( 0, nullptr, nullptr );
+            Context->CopyResource( SunShadowPrevMap->GetTexture().Get(), SunShadowPrevStaticTex.Get() );
+            rebind();
+            SunShadowPhase = SSC_PHASE_DYNAMIC;
+            DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+        } else if ( plan == SSC_PLAN_USE ) {
             Context->OMSetRenderTargets( 0, nullptr, nullptr );
             Context->CopyResource( WorldShadowmap1->GetTexture().Get(), SunShadowCacheTex.Get() );
             rebind();

@@ -553,6 +553,8 @@ void GothicAPI::ResetWorld() {
     SunShadowCache::HardReset();
     SunShadowWatchCached.clear();
     SunShadowWatchHidden.clear();
+    SunShadowWatchCachedPending.clear();
+    SunShadowWatchHiddenPending.clear();
     WorldSections.clear();
 
     ResetVobs();
@@ -580,6 +582,8 @@ void GothicAPI::ResetVobs() {
     SunShadowCache::HardReset();
     SunShadowWatchCached.clear();
     SunShadowWatchHidden.clear();
+    SunShadowWatchCachedPending.clear();
+    SunShadowWatchHiddenPending.clear();
     // Clear sections
     for ( auto&& itx : Engine::GAPI->GetWorldSections() ) {
         for ( auto&& ity : itx.second ) {
@@ -3996,7 +4000,7 @@ void GothicAPI::CollectSunShadowCacheVobsHelper( BspInfo* base, const zTBBox3D& 
                 if ( it->CacheCandidate || it->IsIndoorVob || !it->VisualInfo ) continue;
                 if ( !it->Vob->GetShowVisual() || it->Vob->GetVisualAlpha() ) {
                     it->CacheCandidate = true;  // dedupe (cleared in FinalizeShadowOnlyVobs)
-                    SunShadowWatchHidden.push_back( it );
+                    SunShadowWatchHiddenPending.push_back( it );
                     continue;
                 }
                 if ( !CVVH_IsCacheableShadowVob( it ) ) continue;
@@ -4035,7 +4039,7 @@ void GothicAPI::CollectSunShadowCacheVobs( const SunShadowCache::Key& key ) {
     XMStoreFloat3( reinterpret_cast<XMFLOAT3*>(&area.Min), mn );
     XMStoreFloat3( reinterpret_cast<XMFLOAT3*>(&area.Max), mx );
     SunShadowCacheVobs.clear();
-    SunShadowWatchHidden.clear();
+    SunShadowWatchHiddenPending.clear();
     BspInfo* root = &BspLeafVobLists[LoadedWorldInfo->BspTree->GetRootNode()];
     CollectSunShadowCacheVobsHelper( root, area );
 }
@@ -4044,6 +4048,8 @@ void GothicAPI::InvalidateSunShadowCache() {
     ++SunShadowCache::Cache().staticVersion;
     SunShadowWatchCached.clear();
     SunShadowWatchHidden.clear();
+    SunShadowWatchCachedPending.clear();
+    SunShadowWatchHiddenPending.clear();
     SunShadowWatchPos = 0;
 }
 
@@ -4078,7 +4084,7 @@ void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
     for ( VobInfo* it : ShadowOnlyVobs ) it->ShadowOnlyCandidate = false;
     for ( VobInfo* it : SunShadowCacheVobs ) it->CacheCandidate = false;
     if ( SunShadowCache::Cache().fullCollected ) {
-        for ( VobInfo* it : SunShadowWatchHidden ) it->CacheCandidate = false;
+        for ( VobInfo* it : SunShadowWatchHiddenPending ) it->CacheCandidate = false;
     }
     SunShadowCache::State& ssc = SunShadowCache::Cache();
     // Ranges for OcclusionFix ShadowCasters (occlusion on), SunShadowView AllAround or SunShadowCache
@@ -4136,8 +4142,7 @@ void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
     }
     if ( cache && ssc.fullCollected ) {
         ssc.lastFullCount = static_cast<unsigned>( SunShadowCacheVobs.size() );
-        SunShadowWatchCached = SunShadowCacheVobs;  // the set the coming BUILD caches
-        SunShadowWatchPos = 0;
+        SunShadowWatchCachedPending = SunShadowCacheVobs;  // committed when its BUILD is valid
         for ( VobInfo* it : SunShadowCacheVobs ) {
             CVVH_PushShadowRangeInstance( it );
             ++staticPushed;

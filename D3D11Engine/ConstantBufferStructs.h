@@ -144,6 +144,12 @@ struct DS_ScreenQuadConstantBuffer {
     float SQ_ShadowAOStrength;
     float SQ_WorldAOStrength;
     float SQ_Pad;
+
+    // SunShadowCache cross-fade (appended: shaders declaring fewer fields are unaffected)
+    XMFLOAT4X4 SQ_ShadowViewPrev;
+    XMFLOAT4X4 SQ_ShadowProjPrev;
+    float SQ_ShadowFade;        // weight of the previous map, 0 = none
+    float SQ_FadePad[3];
 };
 
 struct CloudConstantBuffer {

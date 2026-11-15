@@ -27,6 +27,12 @@ cbuffer DS_ScreenQuadConstantBuffer : register( b0 )
 	float SQ_ShadowAOStrength;
 	float SQ_WorldAOStrength;
 	float SQ_Pad;
+
+	// SunShadowCache cross-fade: previous sun shadow map (t8) and its camera
+	matrix SQ_ShadowViewPrev;
+	matrix SQ_ShadowProjPrev;
+	float SQ_ShadowFade; // weight of the previous map, 0 = not fading
+	float3 SQ_FadePad;
 };
 
 //--------------------------------------------------------------------------------------
@@ -43,6 +49,7 @@ Texture2D	TX_RainShadowmap : register( t4 );
 TextureCube	TX_ReflectionCube : register( t5 );
 Texture2D	TX_Distortion : register( t6 );
 Texture2D	TX_SI_SP : register( t7 );
+Texture2D	TX_ShadowmapPrev : register( t8 );
 
 //--------------------------------------------------------------------------------------
 // Input / Output structures
@@ -329,7 +336,15 @@ float4 PSMain( PS_INPUT Input ) : SV_TARGET
 	// Get shadowing
 	float shadow = 0.0f;
 	if(AC_LightPos.y > 0) // only get shadow value if it isn't night-time otherwise report that the whole scene is in shadow
+	{
 		shadow = ComputeShadowValue(uv, wsPosition, TX_Shadowmap, SS_Comp, vsPosition.z, vertLighting, mul(SQ_ShadowView, SQ_ShadowProj), lerp(0.00005f, 0.0001f, vsPosition.z / 1000));
+		// SunShadowCache: cross-fade from the previous sun direction (only while fading)
+		[branch] if(SQ_ShadowFade > 0.0f)
+		{
+			float shadowPrev = ComputeShadowValue(uv, wsPosition, TX_ShadowmapPrev, SS_Comp, vsPosition.z, vertLighting, mul(SQ_ShadowViewPrev, SQ_ShadowProjPrev), lerp(0.00005f, 0.0001f, vsPosition.z / 1000));
+			shadow = lerp(shadow, shadowPrev, SQ_ShadowFade);
+		}
+	}
 #else
 	float shadow = vertLighting;
 #endif
