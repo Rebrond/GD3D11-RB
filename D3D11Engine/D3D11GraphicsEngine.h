@@ -386,6 +386,22 @@ protected:
     /** OcclusionFix ShadowCasters: this frame's MeshVisualInfo shadow ranges are uploaded */
     bool ShadowRangesValid = false;
 
+    /** SunShadowCache: copy of the static part of the sun shadow map (same description) */
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> SunShadowCacheTex;
+    /** SunShadowCache: what the sun pass of RenderShadowmaps does this frame (set by DrawLighting) */
+    enum { SSC_PLAN_OFF = 0, SSC_PLAN_FULL, SSC_PLAN_BUILD, SSC_PLAN_USE };
+    int SunShadowPlan = SSC_PLAN_OFF;
+    /** SunShadowCache: which part DrawWorldAround (section range) draws: all / static / moving */
+    enum { SSC_PHASE_ALL = 0, SSC_PHASE_STATIC, SSC_PHASE_DYNAMIC };
+    int SunShadowPhase = SSC_PHASE_ALL;
+    /** SunShadowCache: (re)creates SunShadowCacheTex like WorldShadowmap1; false if impossible */
+    bool EnsureSunShadowCacheTexture();
+    /** SunShadowCache: an alpha-tested static part was skipped in this BUILD (texture loading) */
+    bool SunShadowStaticIncomplete = false;
+    /** SunShadowCache: the exact shadow camera (matrices) the cache was built with */
+    XMFLOAT4X4 SunShadowCacheView, SunShadowCacheProj;
+    XMFLOAT3 SunShadowCachePos, SunShadowCacheLookAt;
+
     /** Modulate Quad Marks */
     std::vector<std::pair<zCQuadMark*, const QuadMarkInfo*>> MulQuadMarks;
 

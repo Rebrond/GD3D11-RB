@@ -181,6 +181,7 @@ struct TransparencyVobInfo {
 };
 
 namespace SunShadowView { struct Walk; }
+namespace SunShadowCache { struct Key; }
 
 class GothicAPI {
     friend static void ProcessVobAnimation( zCVob* vob, zTAnimationMode aniMode, VobInstanceInfo& vobInstance );
@@ -764,6 +765,19 @@ private:
     bool SunShadowAllAroundThisFrame = false;
     /** Shadow-only vobs pushed by the last FinalizeShadowOnlyVobs (statistics) */
     unsigned SunShadowAddedLastFinalize = 0;
+
+    /** SunShadowCache: every cacheable static outdoor vob whose leaf touches the world box of the
+        shadow map of 'key' (no camera test) -> SunShadowCacheVobs */
+    void CollectSunShadowCacheVobs( const SunShadowCache::Key& key );
+    void CollectSunShadowCacheVobsHelper( BspInfo* base, const zTBBox3D& area );
+    std::vector<VobInfo*> SunShadowCacheVobs;
+    /** SunShadowCache: static set changed (bump the version, drop the watch list) */
+    void InvalidateSunShadowCache();
+    /** SunShadowCache watch list: cached vobs (must stay shown, opaque, cacheable) and vobs left
+        out because hidden / transparent (must stay so); a few are checked every frame */
+    std::vector<VobInfo*> SunShadowWatchCached, SunShadowWatchHidden;
+    size_t SunShadowWatchPos = 0;
+    void CheckSunShadowWatch();
 
     /** Applys the suppressed textures */
     void ApplySuppressedSectionTextures();

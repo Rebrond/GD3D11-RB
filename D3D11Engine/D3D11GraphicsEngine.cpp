@@ -1,6 +1,7 @@
 #include "D3D11GraphicsEngine.h"
 #include "SunShadowModels.h"
 #include "SunShadowView.h"
+#include "SunShadowCache.h"
 
 #include "AlignedAllocator.h"
 #include "BaseAntTweakBar.h"
@@ -1140,6 +1141,7 @@ XRESULT D3D11GraphicsEngine::OnBeginFrame() {
     int s = Engine::GAPI->GetRendererState().RendererSettings.ShadowMapSize;
 
     if ( WorldShadowmap1->GetSizeX() != s ) {
+        SunShadowCache::Cache().valid = false;  // SunShadowCache: before this frame's collection
         s = std::min<int>(std::max<int>(s, 512), (FeatureLevel10Compatibility ? 8192 : 16384));
 
         int old = WorldShadowmap1->GetSizeX();
@@ -4172,7 +4174,8 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
         Engine::GAPI->GetRendererState().BlendState.ColorWritesEnabled;
     float alphaRef = Engine::GAPI->GetRendererState().GraphicsState.FF_AlphaRef;
 
-    if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh ) {
+    // SunShadowCache: the moving-only phase draws on top of the copied static part
+    if ( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh && SunShadowPhase != SSC_PHASE_DYNAMIC ) {
         // Bind wrapped mesh vertex buffers
         DrawVertexBufferIndexedUINT(
             Engine::GAPI->GetWrappedWorldMesh()->MeshVertexBuffer,
@@ -4209,8 +4212,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
                                         zRES_CACHED_IN ) {
                                         it.first.Material->GetTexture()->Bind( 0 );
                                         ActivePS->Apply();
-                                    } else
+                                    } else {
+                                        // SunShadowCache: a BUILD must not cache a still-loading part
+                                        if ( alphaRef > 0.0f && SunShadowPhase == SSC_PHASE_STATIC ) SunShadowStaticIncomplete = true;
                                         continue;  // Don't render if not loaded
+                                    }
                                 } else {
                                     if ( !linearDepth )  // Only unbind when not rendering linear
                                                        // depth
@@ -4292,10 +4298,20 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
 
         // Draw all vobs the player currently sees
         for ( auto const& staticMeshVisual : staticMeshVisuals ) {
-            const UINT shadowCount = useShadowRanges ? staticMeshVisual.second->ShadowInstanceCount
-                                                     : static_cast<UINT>( staticMeshVisual.second->Instances.size() );
-            const UINT shadowStart = useShadowRanges ? staticMeshVisual.second->ShadowStartInstanceNum
-                                                     : staticMeshVisual.second->StartInstanceNum;
+            UINT shadowCount = useShadowRanges ? staticMeshVisual.second->ShadowInstanceCount
+                                               : static_cast<UINT>( staticMeshVisual.second->Instances.size() );
+            UINT shadowStart = useShadowRanges ? staticMeshVisual.second->ShadowStartInstanceNum
+                                               : staticMeshVisual.second->StartInstanceNum;
+            if ( useShadowRanges ) {
+                // SunShadowCache: range A = static casters, B = moving casters right behind A
+                const UINT dynCount = staticMeshVisual.second->ShadowDynInstanceCount;
+                if ( SunShadowPhase == SSC_PHASE_DYNAMIC ) {
+                    shadowStart = staticMeshVisual.second->ShadowDynStartInstanceNum;
+                    shadowCount = dynCount;
+                } else if ( SunShadowPhase == SSC_PHASE_ALL ) {
+                    shadowCount += dynCount;
+                }
+            }
             if ( shadowCount == 0 ) continue;
 
             g_windBuffer.minHeight = staticMeshVisual.second->BBox.Min.y;
@@ -4329,8 +4345,11 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
                         if ( alphaRef > 0.0f && tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
                             tx->Bind( 0 );
                             ActivePS->Apply();
-                        } else
+                        } else {
+                            // SunShadowCache: a BUILD must not cache a still-loading part
+                            if ( alphaRef > 0.0f && SunShadowPhase == SSC_PHASE_STATIC ) SunShadowStaticIncomplete = true;
                             continue;
+                        }
                     } else {
                         if ( !linearDepth )  // Only unbind when not rendering linear depth
                         {
@@ -4357,7 +4376,7 @@ void XM_CALLCONV D3D11GraphicsEngine::DrawWorldAround( FXMVECTOR position,
         }
     }
 
-    if ( Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes ) {
+    if ( Engine::GAPI->GetRendererState().RendererSettings.DrawSkeletalMeshes && SunShadowPhase != SSC_PHASE_STATIC ) {
         // Draw skeletal meshes
         // SunShadowModels (optymalizacja): optional statistics and, with SkipIndoor=1, models
         // standing indoors are left out (like indoor static vobs above). Both off = original loop.
@@ -4431,7 +4450,8 @@ void D3D11GraphicsEngine::UpdateMorphMeshVisual() {
         // SunShadowView AllAround: a visual drawn only into the sun shadow (outside the view) is
         // animated too, else it would cast its last shape (original: visible instances only;
         // ShadowRangeInstances is only filled with AllAround or OcclusionFix ShadowCasters)
-        if ( staticMeshVisual.second->Instances.empty() && staticMeshVisual.second->ShadowRangeInstances.empty() ) continue;
+        if ( staticMeshVisual.second->Instances.empty() && staticMeshVisual.second->ShadowRangeInstances.empty() &&
+             staticMeshVisual.second->ShadowDynInstances.empty() ) continue;
         WorldConverter::UpdateMorphMeshVisual( staticMeshVisual.second->MorphMeshVisual, staticMeshVisual.second );
     }
 }
@@ -4577,7 +4597,8 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             size_t copied = 0;
             for ( auto const& staticMeshVisual : staticMeshVisuals ) {
                 copied += staticMeshVisual.second->Instances.size();
-                if ( uploadShadowRanges ) copied += staticMeshVisual.second->ShadowRangeInstances.size();
+                if ( uploadShadowRanges ) copied += staticMeshVisual.second->ShadowRangeInstances.size() +
+                                                    staticMeshVisual.second->ShadowDynInstances.size();
             }
             instanceCount = std::max( instanceCount, copied );
         }
@@ -4620,6 +4641,19 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
                     loc += static_cast<UINT>( shadowRange.size() );
                 }
                 shadowRange.clear();
+            }
+            // SunShadowCache: the moving casters right behind (A + B is one contiguous range)
+            std::vector<VobInstanceInfo>& dynRange = staticMeshVisual.second->ShadowDynInstances;
+            staticMeshVisual.second->ShadowDynStartInstanceNum = loc;
+            staticMeshVisual.second->ShadowDynInstanceCount = 0;
+            if ( !dynRange.empty() ) {
+                if ( uploadShadowRanges ) {
+                    memcpy( data + loc * sizeof( VobInstanceInfo ), dynRange.data(),
+                        sizeof( VobInstanceInfo ) * dynRange.size() );
+                    staticMeshVisual.second->ShadowDynInstanceCount = static_cast<unsigned int>( dynRange.size() );
+                    loc += static_cast<UINT>( dynRange.size() );
+                }
+                dynRange.clear();
             }
         }
         DynamicInstancingBuffer->Unmap();
@@ -5211,6 +5245,26 @@ BaseLineRenderer* D3D11GraphicsEngine::GetLineRenderer() {
 }
 
 /** Applys the lighting to the scene */
+/** SunShadowCache: a texture with the description of WorldShadowmap1 (copy source / target) */
+bool D3D11GraphicsEngine::EnsureSunShadowCacheTexture() {
+    if ( !WorldShadowmap1 || !WorldShadowmap1->GetTexture() ) return false;
+    D3D11_TEXTURE2D_DESC want;
+    WorldShadowmap1->GetTexture()->GetDesc( &want );
+    if ( SunShadowCacheTex ) {
+        D3D11_TEXTURE2D_DESC have;
+        SunShadowCacheTex->GetDesc( &have );
+        if ( have.Width == want.Width && have.Height == want.Height && have.Format == want.Format ) return true;
+        SunShadowCacheTex.Reset();
+        SunShadowCache::Cache().valid = false;
+    }
+    if ( FAILED( GetDevice()->CreateTexture2D( &want, nullptr, SunShadowCacheTex.ReleaseAndGetAddressOf() ) ) ) {
+        SunShadowCacheTex.Reset();
+        return false;
+    }
+    SunShadowCache::Cache().valid = false;
+    return true;
+}
+
 XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) {
     static const XMVECTORF32 xmFltMax = { { { FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX } } };
     SetDefaultStates();
@@ -5325,11 +5379,13 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     // Try to update only if the camera went 200 units away from the last position
     float len;
     XMStoreFloat( &len, XMVector3Length( oldP - XMLoadFloat3( &cameraPosition ) ) );
-    if ( (len < 64 &&
+    // SunShadowCache: the cached map follows the camera after RecenterDistance (original rule otherwise)
+    const bool sscRecenter = SunShadowCache::Get().enabled;
+    if ( sscRecenter ? len < SunShadowCache::Get().recenterDistance : ((len < 64 &&
         // And is on even space
         (cameraPosition.x - static_cast<int>(cameraPosition.x)) < 0.1f &&
         // but don't let it go too far
-        (cameraPosition.y - static_cast<int>(cameraPosition.y)) < 0.1f) || len < 200.0f ) {
+        (cameraPosition.y - static_cast<int>(cameraPosition.y)) < 0.1f) || len < 200.0f) ) {
         WorldShadowCP = oldP;
     } else {
         oldP = XMLoadFloat3( &cameraPosition );
@@ -5345,6 +5401,8 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     // edges keep their world position without rounding through large positions.
     bool snappedView = false;
     XMMATRIX snapView = XMMatrixIdentity();
+    auto snapCentre = [&]() {
+    snappedView = false;
     if ( SunShadowView::Get().texelSnap ) {
         const float texel = Engine::GAPI->GetRendererState().RendererSettings.WorldShadowRangeScale;
         float dirLen;
@@ -5378,6 +5436,71 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             }
         }
     }
+    };
+    snapCentre();
+
+    // SunShadowCache: decide what the sun pass does with the cached static part
+    SunShadowPlan = SSC_PLAN_OFF;
+    SunShadowCache::Key sscBuildKey;
+    {
+        SunShadowCache::State& ssc = SunShadowCache::Cache();
+        const SunShadowCache::Settings& sscs = SunShadowCache::Get();
+        const bool sunDrawn = Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR &&
+            Engine::GAPI->GetSky()->GetAtmoshpereSettings().LightDirection.y > 0 &&
+            Engine::GAPI->GetRendererState().RendererSettings.DrawShadowGeometry &&
+            Engine::GAPI->GetRendererState().RendererSettings.EnableShadows;
+        // Depth-stencil copies need feature level 10.1+; below 11 the cache stays off
+        if ( sscs.enabled && !FeatureLevel10Compatibility && ssc.cacheActive && sunDrawn && ShadowRangesValid &&
+             EnsureSunShadowCacheTexture() ) {
+            SunShadowCache::Key k;
+            XMStoreFloat3( &k.center, WorldShadowCP );
+            XMStoreFloat3( &k.dir, dir );
+            k.size = WorldShadowmap1->GetSizeX();
+            k.scale = Engine::GAPI->GetRendererState().RendererSettings.WorldShadowRangeScale;
+            k.flags = SunShadowCache::RenderFlags( Engine::GAPI->GetRendererState().RendererSettings.DrawWorldMesh );
+            auto request = [&]( bool newView ) {
+                if ( !ssc.requested && sscs.stats ) {
+                    if ( newView ) ++ssc.refreshView;
+                    else ++ssc.refreshVersion;
+                }
+                ssc.requested = true;
+                ssc.requestKey = k;
+            };
+            if ( ssc.fullCollected && ssc.collectedVersion == ssc.staticVersion && ssc.collectedKey.SameMap( k ) ) {
+                // This frame's ranges hold the full static set of the collected view: build it with
+                // that view (also when the wanted view moved on meanwhile; then ask for that one)
+                SunShadowPlan = SSC_PLAN_BUILD;
+                sscBuildKey = ssc.collectedKey;
+                if ( ssc.collectedKey != k ) {
+                    request( true );
+                    WorldShadowCP = XMLoadFloat3( &ssc.collectedKey.center );
+                    dir = XMLoadFloat3( &ssc.collectedKey.dir );
+                    snapCentre();
+                }
+            } else if ( ssc.valid && ssc.validKey.SameMap( k ) ) {
+                // Keep drawing with the cached view (its stored matrices, below) until the next
+                // collection gathered the new view / changed world
+                SunShadowPlan = SSC_PLAN_USE;
+                if ( ssc.validKey != k ) request( true );
+                else if ( ssc.validVersion != ssc.staticVersion ) request( false );
+                WorldShadowCP = XMLoadFloat3( &ssc.validKey.center );
+            } else {
+                // No usable cache: draw everything as before and ask for the full static set
+                SunShadowPlan = SSC_PLAN_FULL;
+                ssc.valid = false;
+                request( true );
+            }
+            if ( sscs.stats ) {
+                if ( SunShadowPlan == SSC_PLAN_USE ) ++ssc.framesUse;
+                else if ( SunShadowPlan == SSC_PLAN_BUILD ) ++ssc.framesBuild;
+                else ++ssc.framesFull;
+            }
+        } else {
+            if ( sscs.enabled && sscs.stats ) ++ssc.framesOff;
+            if ( FeatureLevel10Compatibility ) ssc.valid = false;
+        }
+        if ( sscs.enabled && sscs.stats ) SunShadowCache::ReportFrame();
+    }
 
     // Set the camera height to the highest point in this section
     FXMVECTOR p = WorldShadowCP + dir * 10000.0f;
@@ -5400,6 +5523,13 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     XMStoreFloat4x4( &cr.ProjectionReplacement, crProjRepl );
     XMStoreFloat3( &cr.PositionReplacement, p );
     XMStoreFloat3( &cr.LookAtReplacement, lookAt );
+    // SunShadowCache: USE draws with exactly the camera the cache was built with
+    if ( SunShadowPlan == SSC_PLAN_USE ) {
+        cr.ViewReplacement = SunShadowCacheView;
+        cr.ProjectionReplacement = SunShadowCacheProj;
+        cr.PositionReplacement = SunShadowCachePos;
+        cr.LookAtReplacement = SunShadowCacheLookAt;
+    }
 
     // Replace gothics camera
     Engine::GAPI->SetCameraReplacementPtr( &cr );
@@ -5407,8 +5537,36 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     // Indoor worlds don't need shadowmaps for the world
     static zTBspMode lastBspMode = zBSP_MODE_OUTDOOR;
     if ( Engine::GAPI->GetLoadedWorldInfo()->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR ) {
+        SunShadowStaticIncomplete = false;
         RenderShadowmaps( WorldShadowCP, nullptr, true );
         lastBspMode = zBSP_MODE_OUTDOOR;
+        // SunShadowCache: the built cache becomes valid with this camera
+        if ( SunShadowPlan == SSC_PLAN_BUILD ) {
+            SunShadowCache::State& ssc = SunShadowCache::Cache();
+            ssc.valid = true;
+            ssc.validKey = sscBuildKey;
+            ssc.validVersion = ssc.collectedVersion;
+            ssc.validCollectionId = ssc.collectionId;
+            SunShadowCacheView = cr.ViewReplacement;
+            SunShadowCacheProj = cr.ProjectionReplacement;
+            SunShadowCachePos = cr.PositionReplacement;
+            SunShadowCacheLookAt = cr.LookAtReplacement;
+            if ( SunShadowCache::Get().stats ) {
+                ++ssc.builds;
+                ssc.builtStaticVobs += ssc.lastFullCount;
+            }
+            // An alpha texture was still loading: build again (the textures load meanwhile)
+            if ( SunShadowStaticIncomplete && ssc.buildRetries < 30 ) {
+                ++ssc.buildRetries;
+                if ( SunShadowCache::Get().stats ) ++ssc.retriedBuilds;
+                if ( !ssc.requested ) {
+                    ssc.requested = true;
+                    ssc.requestKey = sscBuildKey;
+                }
+            } else {
+                ssc.buildRetries = 0;
+            }
+        }
     } else if ( Engine::GAPI->GetRendererState().RendererSettings.EnableShadows ) {
         // We need to clear shadowmap to avoid some glitches in indoor locations
         // only need to do it once :)
@@ -5830,10 +5988,34 @@ void XM_CALLCONV D3D11GraphicsEngine::RenderShadowmaps( FXMVECTOR cameraPosition
                // TODO: Take this out of here!
         Engine::GAPI->GetRendererState().RendererSettings.DrawShadowGeometry &&
         Engine::GAPI->GetRendererState().RendererSettings.EnableShadows) ) {
-        Context->ClearDepthStencilView( dsvOverwrite.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
+        // SunShadowCache (sun map only): copy / build the cached static part
+        const int plan = (target == WorldShadowmap1.get()) ? SunShadowPlan : SSC_PLAN_OFF;
+        auto rebind = [&]() {
+            if ( !debugRTV.Get() ) Context->OMSetRenderTargets( 0, nullptr, dsvOverwrite.Get() );
+            else Context->OMSetRenderTargets( 1, debugRTV.GetAddressOf(), dsvOverwrite.Get() );
+        };
+        if ( plan == SSC_PLAN_USE ) {
+            Context->OMSetRenderTargets( 0, nullptr, nullptr );
+            Context->CopyResource( WorldShadowmap1->GetTexture().Get(), SunShadowCacheTex.Get() );
+            rebind();
+            SunShadowPhase = SSC_PHASE_DYNAMIC;
+            DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+        } else if ( plan == SSC_PLAN_BUILD ) {
+            Context->ClearDepthStencilView( dsvOverwrite.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
+            SunShadowPhase = SSC_PHASE_STATIC;
+            DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+            Context->OMSetRenderTargets( 0, nullptr, nullptr );
+            Context->CopyResource( SunShadowCacheTex.Get(), WorldShadowmap1->GetTexture().Get() );
+            rebind();
+            SunShadowPhase = SSC_PHASE_DYNAMIC;
+            DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+        } else {
+            Context->ClearDepthStencilView( dsvOverwrite.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0 );
 
-        // Draw the world mesh without textures
-        DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+            // Draw the world mesh without textures
+            DrawWorldAround( cameraPosition, 2, 10000.0f, cullFront, dontCull );
+        }
+        SunShadowPhase = SSC_PHASE_ALL;
     } else {
         if ( Engine::GAPI->GetSky()->GetAtmoshpereSettings().LightDirection.y <= 0 ) {
             Context->ClearDepthStencilView( dsvOverwrite.Get(), D3D11_CLEAR_DEPTH, 0.0f,

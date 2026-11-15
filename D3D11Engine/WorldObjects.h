@@ -211,6 +211,12 @@ struct MeshVisualInfo : public BaseVisualInfo {
     std::vector<VobInstanceInfo> ShadowRangeInstances;
     unsigned int ShadowStartInstanceNum = 0;
     unsigned int ShadowInstanceCount = 0;
+    // SunShadowCache: the moving shadow casters of this visual (wind / morph / not in the BSP tree),
+    // drawn every frame on top of the cached static part; uploaded right behind
+    // ShadowRangeInstances (so A + B is one contiguous range). Emptied by the upload.
+    std::vector<VobInstanceInfo> ShadowDynInstances;
+    unsigned int ShadowDynStartInstanceNum = 0;
+    unsigned int ShadowDynInstanceCount = 0;
 
     /** Full mesh of this */
     MeshInfo* FullMesh;
@@ -270,6 +276,8 @@ struct VobInfo : public BaseVobInfo {
         IsIndoorVob = false;
         VisibleInRenderPass = false;
         ShadowOnlyCandidate = false;
+        CacheCandidate = false;
+        SunShadowCacheSet = 0;
         VobSection = nullptr;
     }
 
@@ -296,6 +304,13 @@ struct VobInfo : public BaseVobInfo {
     /** OcclusionFix ShadowCasters: already listed as a shadow-only candidate in this collection
         (dedupe; reset when the collection finishes) */
     bool ShadowOnlyCandidate;
+
+    /** SunShadowCache: already listed in this collection's full static set (dedupe) */
+    bool CacheCandidate;
+
+    /** SunShadowCache: id of the last full collection that put this vob into the static set; the
+        vob is left to the cache only if that collection is the one the cache was built from */
+    unsigned SunShadowCacheSet;
 
     /** Section this vob is in */
     WorldMeshSectionInfo* VobSection;

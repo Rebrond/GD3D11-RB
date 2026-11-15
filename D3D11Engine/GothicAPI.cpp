@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "OcclusionFix.h"
 #include "SunShadowView.h"
+#include "SunShadowCache.h"
 #include "GothicAPI.h"
 #include "Engine.h"
 #include "BaseGraphicsEngine.h"
@@ -549,6 +550,9 @@ void GothicAPI::RemoveVegetationBox( GVegetationBox* box ) {
 
 /** Resets the object, like at level load */
 void GothicAPI::ResetWorld() {
+    SunShadowCache::HardReset();
+    SunShadowWatchCached.clear();
+    SunShadowWatchHidden.clear();
     WorldSections.clear();
 
     ResetVobs();
@@ -573,6 +577,9 @@ void GothicAPI::ReloadPlayerVob() {
 }
 /** Resets only the vobs */
 void GothicAPI::ResetVobs() {
+    SunShadowCache::HardReset();
+    SunShadowWatchCached.clear();
+    SunShadowWatchHidden.clear();
     // Clear sections
     for ( auto&& itx : Engine::GAPI->GetWorldSections() ) {
         for ( auto&& ity : itx.second ) {
@@ -1439,6 +1446,8 @@ void GothicAPI::OnVisualDeleted( zCVisual* visual ) {
 
         // Delete according to the type
         if ( ext == ".3DS" ) {
+            // SunShadowCache: a static mesh visual (and the vobs using it) goes away
+            if ( StaticMeshVisuals.count( static_cast<zCProgMeshProto*>(visual) ) ) InvalidateSunShadowCache();
             // Clear the visual from all vobs (TODO: This may be slow!)
             for ( auto it = VobMap.begin(); it != VobMap.end();) {
                 if ( !it->second->VisualInfo ) { // This happens sometimes, so get rid of it
@@ -1461,6 +1470,7 @@ void GothicAPI::OnVisualDeleted( zCVisual* visual ) {
             zCProgMeshProto* pm = static_cast<zCProgMeshProto*>(visual);
             auto vit = StaticMeshVisuals.find( pm );
             if ( vit != StaticMeshVisuals.end() ) {
+                InvalidateSunShadowCache(); // SunShadowCache: a static mesh visual goes away
                 // Clear the visual from all vobs (TODO: This may be slow!)
                 for ( auto it = VobMap.begin(); it != VobMap.end();) {
                     if ( !it->second->VisualInfo ) { // This happens sometimes, so get rid of it
@@ -1641,6 +1651,7 @@ void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
 
     VobInfo* vi = VobMap[vob];
     SkeletalVobInfo* svi = SkeletalVobMap[vob];
+    if ( vi && !vi->ParentBSPNodes.empty() ) InvalidateSunShadowCache(); // a cached static vob goes away
 
     // Tell all dynamic lights that we removed a vob they could have cached
     for ( auto& vlit : VobLightMap ) {
@@ -3605,9 +3616,38 @@ void GothicAPI::CollectVisibleVobs( std::vector<VobInfo*>& vobs, std::vector<Vob
     const SunShadowView::Settings& ssv = SunShadowView::Get();
     SunShadowView::Frame ssvFrame;
     LARGE_INTEGER ssvT0 = {};
-    if ( ssv.allAround && RendererState.RendererSettings.DrawVOBs && RendererState.RendererSettings.EnableShadows &&
+    const bool sunShadowDrawn = RendererState.RendererSettings.DrawVOBs && RendererState.RendererSettings.EnableShadows &&
          RendererState.RendererSettings.DrawShadowGeometry && GetSky()->GetAtmoshpereSettings().LightDirection.y > 0.0f &&
-         zCCamera::GetCamera() && LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR ) {
+         zCCamera::GetCamera() && LoadedWorldInfo->BspTree->GetBspTreeMode() == zBSP_MODE_OUTDOOR;
+
+    // SunShadowCache: this collection splits the shadow casters into the cacheable static part
+    // (ranges A) and the moving part (ranges B). If the last shadow pass asked for a refresh, the
+    // static part is the full static set of the requested shadow view (no camera test).
+    SunShadowCache::State& ssc = SunShadowCache::Cache();
+    ssc.cacheActive = SunShadowCache::Get().enabled && sunShadowDrawn;
+    ssc.fullCollected = false;
+    // A cache whose map size / scale no longer match the settings cannot be used this frame: the
+    // static vobs must then be uploaded for the full draw.
+    if ( ssc.valid && (ssc.validKey.size != static_cast<unsigned>( RendererState.RendererSettings.ShadowMapSize ) ||
+                       ssc.validKey.scale != RendererState.RendererSettings.WorldShadowRangeScale ||
+                       ssc.validKey.flags != SunShadowCache::RenderFlags( RendererState.RendererSettings.DrawWorldMesh )) )
+        ssc.valid = false;
+    if ( !ssc.cacheActive ) {
+        ssc.requested = false;
+        ssc.valid = false;
+    } else if ( ssc.valid ) {
+        CheckSunShadowWatch();
+    }
+    if ( ssc.cacheActive && ssc.requested ) {
+        if ( ++ssc.collectionId == 0 ) ssc.collectionId = 1;  // 0 = "in no set"
+        CollectSunShadowCacheVobs( ssc.requestKey );
+        ssc.fullCollected = true;
+        ssc.collectedKey = ssc.requestKey;
+        ssc.collectedVersion = ssc.staticVersion;
+        ssc.requested = false;
+    }
+
+    if ( ssv.allAround && sunShadowDrawn ) {
         if ( ssv.stats ) QueryPerformanceCounter( &ssvT0 );
         SunShadowView::Walk w;
         w.camPos = GetCameraPosition();
@@ -3715,6 +3755,7 @@ void GothicAPI::MoveVobFromBspToDynamic( SkeletalVobInfo* vob ) {
 
 /** Moves the given vob from a BSP-Node to the dynamic vob list */
 void GothicAPI::MoveVobFromBspToDynamic( VobInfo* vob ) {
+    InvalidateSunShadowCache(); // it leaves the cached static set
     // Remove from all nodes
     for ( size_t i = 0; i < vob->ParentBSPNodes.size(); i++ ) {
         BspInfo* node = vob->ParentBSPNodes[i];
@@ -3918,7 +3959,7 @@ void GothicAPI::CollectSunShadowVobsHelper( BspInfo* base, int clipFlags, SunSha
 }
 
 // Same instance data as CVVH_AddNotDrawnVobToList builds for the main pass
-static void CVVH_PushShadowRangeInstance( VobInfo* it ) {
+static void CVVH_PushShadowRangeInstance( VobInfo* it, bool dynamicRange = false ) {
     VobInstanceInfo vii;
     vii.world = it->WorldMatrix;
     vii.color = it->GroundColor;
@@ -3929,30 +3970,185 @@ static void CVVH_PushShadowRangeInstance( VobInfo* it ) {
         vii.canBeAffectedByPlayer = (!it->Vob->GetDynColl() ? 1.0f : 0.0f);
         ProcessVobAnimation( it->Vob, aniMode, vii );
     }
-    reinterpret_cast<MeshVisualInfo*>(it->VisualInfo)->ShadowRangeInstances.push_back( vii );
+    MeshVisualInfo* mvi = reinterpret_cast<MeshVisualInfo*>(it->VisualInfo);
+    (dynamicRange ? mvi->ShadowDynInstances : mvi->ShadowRangeInstances).push_back( vii );
+}
+
+// SunShadowCache: a vob whose shadow can stay in the cached static part: placed in the BSP tree
+// (moved / dropped vobs leave it), no wind / player-bending animation (unless WindVobsInCache),
+// no morph mesh.
+static bool CVVH_IsCacheableShadowVob( VobInfo* it ) {
+    if ( it->ParentBSPNodes.empty() ) return false;
+    if ( reinterpret_cast<MeshVisualInfo*>(it->VisualInfo)->MorphMeshVisual ) return false;
+    return SunShadowCache::Get().windVobsInCache || it->Vob->GetVisualAniMode() == zVISUAL_ANIMODE_NONE;
+}
+
+void GothicAPI::CollectSunShadowCacheVobsHelper( BspInfo* base, const zTBBox3D& area ) {
+    if ( !base || !base->OriginalNode )
+        return;
+    const zTBBox3D& b = base->OriginalNode->BBox3D;
+    if ( b.Min.x > area.Max.x || b.Max.x < area.Min.x || b.Min.y > area.Max.y || b.Max.y < area.Min.y ||
+         b.Min.z > area.Max.z || b.Max.z < area.Min.z )
+        return;
+    if ( base->OriginalNode->IsLeaf() ) {
+        for ( std::vector<VobInfo*>* list : { &base->SmallVobs, &base->Vobs } ) {
+            for ( VobInfo* it : *list ) {
+                if ( it->CacheCandidate || it->IsIndoorVob || !it->VisualInfo ) continue;
+                if ( !it->Vob->GetShowVisual() || it->Vob->GetVisualAlpha() ) {
+                    it->CacheCandidate = true;  // dedupe (cleared in FinalizeShadowOnlyVobs)
+                    SunShadowWatchHidden.push_back( it );
+                    continue;
+                }
+                if ( !CVVH_IsCacheableShadowVob( it ) ) continue;
+                it->CacheCandidate = true;
+                it->SunShadowCacheSet = SunShadowCache::Cache().collectionId;
+                SunShadowCacheVobs.push_back( it );
+            }
+        }
+        return;
+    }
+    CollectSunShadowCacheVobsHelper( base->Front, area );
+    CollectSunShadowCacheVobsHelper( base->Back, area );
+}
+
+void GothicAPI::CollectSunShadowCacheVobs( const SunShadowCache::Key& key ) {
+    // World box of the shadow map's orthographic box: eye = centre + dir * 10000 looking along
+    // -dir, x/y within +-width/2, depth 1..20000 (DrawLighting)
+    const XMVECTOR c = XMLoadFloat3( &key.center );
+    const XMVECTOR d = XMLoadFloat3( &key.dir );
+    const XMVECTOR look = XMVector3Normalize( XMVectorNegate( d ) );
+    XMVECTOR right = XMVector3Cross( XMVectorSet( 0, 1, 0, 0 ), look );
+    if ( XMVectorGetX( XMVector3LengthSq( right ) ) < 1e-8f ) right = XMVectorSet( 1, 0, 0, 0 );
+    right = XMVector3Normalize( right );
+    const XMVECTOR up = XMVector3Cross( look, right );
+    const float half = key.size * key.scale * 0.5f;
+    const XMVECTOR eye = XMVectorAdd( c, XMVectorScale( d, 10000.0f ) );
+    XMVECTOR mn = XMVectorReplicate( FLT_MAX ), mx = XMVectorReplicate( -FLT_MAX );
+    for ( int i = 0; i < 8; i++ ) {
+        const float sx = (i & 1) ? half : -half, sy = (i & 2) ? half : -half, sz = (i & 4) ? 20000.0f : 1.0f;
+        const XMVECTOR p = XMVectorAdd( eye, XMVectorAdd( XMVectorScale( right, sx ),
+            XMVectorAdd( XMVectorScale( up, sy ), XMVectorScale( look, sz ) ) ) );
+        mn = XMVectorMin( mn, p );
+        mx = XMVectorMax( mx, p );
+    }
+    zTBBox3D area;
+    XMStoreFloat3( reinterpret_cast<XMFLOAT3*>(&area.Min), mn );
+    XMStoreFloat3( reinterpret_cast<XMFLOAT3*>(&area.Max), mx );
+    SunShadowCacheVobs.clear();
+    SunShadowWatchHidden.clear();
+    BspInfo* root = &BspLeafVobLists[LoadedWorldInfo->BspTree->GetRootNode()];
+    CollectSunShadowCacheVobsHelper( root, area );
+}
+
+void GothicAPI::InvalidateSunShadowCache() {
+    ++SunShadowCache::Cache().staticVersion;
+    SunShadowWatchCached.clear();
+    SunShadowWatchHidden.clear();
+    SunShadowWatchPos = 0;
+}
+
+// SunShadowCache: no engine event tells the renderer that a vob was hidden / shown, made
+// transparent or given wind animation, so 64 watched vobs are checked per frame (round robin).
+void GothicAPI::CheckSunShadowWatch() {
+    const size_t nc = SunShadowWatchCached.size(), nh = SunShadowWatchHidden.size(), n = nc + nh;
+    if ( !n ) return;
+    for ( int i = 0; i < 64 && n; i++ ) {
+        if ( SunShadowWatchPos >= n ) SunShadowWatchPos = 0;
+        const size_t k = SunShadowWatchPos++;
+        bool changed;
+        if ( k < nc ) {
+            VobInfo* it = SunShadowWatchCached[k];
+            changed = !it->Vob->GetShowVisual() || it->Vob->GetVisualAlpha() || !it->VisualInfo ||
+                      !CVVH_IsCacheableShadowVob( it );
+        } else {
+            VobInfo* it = SunShadowWatchHidden[k - nc];
+            changed = it->Vob->GetShowVisual() && !it->Vob->GetVisualAlpha();
+        }
+        if ( changed ) {
+            if ( SunShadowCache::Get().stats ) ++SunShadowCache::Cache().watchInvalidations;
+            InvalidateSunShadowCache();
+            return;
+        }
+    }
 }
 
 void GothicAPI::FinalizeShadowOnlyVobs( const std::vector<VobInfo*>& visible ) {
     ShadowRangesBuiltFlag = false;
     SunShadowAddedLastFinalize = 0;
     for ( VobInfo* it : ShadowOnlyVobs ) it->ShadowOnlyCandidate = false;
-    // Ranges for OcclusionFix ShadowCasters (occlusion on) or SunShadowView AllAround
+    for ( VobInfo* it : SunShadowCacheVobs ) it->CacheCandidate = false;
+    if ( SunShadowCache::Cache().fullCollected ) {
+        for ( VobInfo* it : SunShadowWatchHidden ) it->CacheCandidate = false;
+    }
+    SunShadowCache::State& ssc = SunShadowCache::Cache();
+    // Ranges for OcclusionFix ShadowCasters (occlusion on), SunShadowView AllAround or SunShadowCache
     const bool occlusionRanges = RendererState.RendererSettings.EnableOcclusionCulling && OcclusionFix::Get().shadowCasters;
-    if ( !(occlusionRanges || SunShadowAllAroundThisFrame) || !RendererState.RendererSettings.DrawVOBs ) {
+    if ( !(occlusionRanges || SunShadowAllAroundThisFrame || ssc.cacheActive) || !RendererState.RendererSettings.DrawVOBs ) {
         ShadowOnlyVobs.clear();
+        SunShadowCacheVobs.clear();
         return;
     }
+    // SunShadowCache: static vobs go to range A only when the shadow pass may draw them this frame
+    // (no valid cache: full draw; or the full static set was collected: cache build); otherwise
+    // only the moving ones are needed (range B).
+    const bool cache = ssc.cacheActive;
+    // While it rains the rain shadow map (same ranges, all of them) needs the static vobs too
+    const bool raining = GetSceneWetness() > 0.00001f;
+    // The static set that is (BUILD: will be) in the cache texture; its vobs need no per-frame draw
+    const unsigned cachedSet = ssc.fullCollected ? ssc.collectionId : (ssc.valid ? ssc.validCollectionId : 0u);
+    // Static vobs from the view go to A for a full draw (no cache) and while it rains (the rain
+    // map draws A+B; on a BUILD frame they complete the collected set around the current camera)
+    const bool staticFromView = cache && (raining || (!ssc.fullCollected && !ssc.valid));
+    unsigned staticPushed = 0, dynamicPushed = 0;
+    auto push = [&]( VobInfo* it ) {
+        if ( !cache ) {
+            CVVH_PushShadowRangeInstance( it );
+            return;
+        }
+        const bool inCache = cachedSet != 0 && it->SunShadowCacheSet == cachedSet && CVVH_IsCacheableShadowVob( it );
+        if ( inCache ) {
+            // Already in the full set of this BUILD (pushed below) or in the cache texture; while
+            // raining the rain map still needs it (unless the full set below has it)
+            if ( raining && !ssc.fullCollected ) {
+                CVVH_PushShadowRangeInstance( it );
+                ++staticPushed;
+            }
+        } else if ( staticFromView && (ssc.fullCollected || !ssc.valid) && CVVH_IsCacheableShadowVob( it ) ) {
+            // (on a USE frame an uncached static vob must go to B: the sun pass draws only B)
+            CVVH_PushShadowRangeInstance( it );
+            ++staticPushed;
+        } else {
+            // Moving, or a static vob the cache does not hold (e.g. its animation ended after
+            // the build, or outside the built box): drawn every frame
+            CVVH_PushShadowRangeInstance( it, true );
+            ++dynamicPushed;
+        }
+    };
     // The sun shadow pass draws outdoor vobs only (original: !IsIndoorVob)
     for ( VobInfo* it : visible ) {
-        if ( !it->IsIndoorVob && it->VisualInfo ) CVVH_PushShadowRangeInstance( it );
+        if ( !it->IsIndoorVob && it->VisualInfo ) push( it );
     }
     for ( VobInfo* it : ShadowOnlyVobs ) {
         if ( !it->VisibleInRenderPass ) {  // else also in a visible node: already in the range above
-            CVVH_PushShadowRangeInstance( it );
+            push( it );
             ++SunShadowAddedLastFinalize;
         }
     }
+    if ( cache && ssc.fullCollected ) {
+        ssc.lastFullCount = static_cast<unsigned>( SunShadowCacheVobs.size() );
+        SunShadowWatchCached = SunShadowCacheVobs;  // the set the coming BUILD caches
+        SunShadowWatchPos = 0;
+        for ( VobInfo* it : SunShadowCacheVobs ) {
+            CVVH_PushShadowRangeInstance( it );
+            ++staticPushed;
+        }
+    }
+    if ( cache && SunShadowCache::Get().stats ) {
+        ssc.staticVobs += staticPushed;
+        ssc.dynamicVobs += dynamicPushed;
+    }
     ShadowOnlyVobs.clear();
+    SunShadowCacheVobs.clear();
     ShadowRangesBuiltFlag = true;
 }
 
@@ -4268,6 +4464,7 @@ void GothicAPI::BuildBspVobMapCacheHelper( zCBspBase* base ) {
 
 /** Builds our BspTreeVobMap */
 void GothicAPI::BuildBspVobMapCache() {
+    InvalidateSunShadowCache();
     BuildBspVobMapCacheHelper( LoadedWorldInfo->BspTree->GetRootNode() );
 }
 
