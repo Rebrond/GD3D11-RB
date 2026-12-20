@@ -328,6 +328,17 @@ XRESULT WorldConverter::LoadWorldMeshFromFile( const std::string& file, std::map
 
     *outWrappedMesh = wmi;
 
+    // Kroniki memory: the section vertices now live only on the GPU (own + wrapped buffers).
+    // The CPU copy is read only by editor/vegetation tools, which skip meshes without vertices.
+    // Indices stay: draw calls use Indices.size().
+    for ( auto const& itx : *outSections ) {
+        for ( auto const& ity : itx.second ) {
+            for ( auto const& it : ity.second.WorldMeshes ) {
+                std::vector<ExVertexStruct>().swap( it.second->Vertices );
+            }
+        }
+    }
+
     // Calculate the approx midpoint of the world
     avgSections /= static_cast<float>(numSections);
 
@@ -598,6 +609,17 @@ HRESULT WorldConverter::ConvertWorldMesh( zCPolygon** polys, unsigned int numPol
     wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
     *outWrappedMesh = wmi;
+
+    // Kroniki memory: the section vertices now live only on the GPU (own + wrapped buffers).
+    // The CPU copy is read only by editor/vegetation tools, which skip meshes without vertices.
+    // Indices stay: draw calls use Indices.size().
+    for ( auto const& itx : *outSections ) {
+        for ( auto const& ity : itx.second ) {
+            for ( auto const& it : ity.second.WorldMeshes ) {
+                std::vector<ExVertexStruct>().swap( it.second->Vertices );
+            }
+        }
+    }
 
     // Calculate the approx midpoint of the world
     avgSections /= (float)numSections;
@@ -1066,6 +1088,13 @@ void WorldConverter::ExtractProgMeshProtoFromModel( zCModel* model, MeshVisualIn
         meshInfo->FullMesh = wmi;
     }
 
+    // Kroniki memory: free the CPU vertex copy once it is on the GPU (morph meshes keep it).
+    if ( !meshInfo->MorphMeshVisual ) {
+        for ( MeshInfo* mi : meshInfos ) {
+            std::vector<ExVertexStruct>().swap( mi->Vertices );
+        }
+    }
+
     meshInfo->BBox.Min = bbmin;
     meshInfo->BBox.Max = bbmax;
     XMStoreFloat( &meshInfo->MeshSize, XMVector3Length( (XMLoadFloat3( &bbmin ) - XMLoadFloat3( &bbmax )) ) );
@@ -1342,6 +1371,13 @@ void WorldConverter::Extract3DSMeshFromVisual2( zCProgMeshProto* visual, MeshVis
         wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
 
         meshInfo->FullMesh = wmi;
+    }
+
+    // Kroniki memory: free the CPU vertex copy once it is on the GPU (morph meshes keep it).
+    if ( !meshInfo->MorphMeshVisual ) {
+        for ( MeshInfo* mi : meshInfos ) {
+            std::vector<ExVertexStruct>().swap( mi->Vertices );
+        }
     }
 
     meshInfo->BBox.Min = bbmin;

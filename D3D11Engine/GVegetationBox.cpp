@@ -82,7 +82,7 @@ XRESULT GVegetationBox::InitVegetationBox( MeshInfo* mesh,
     }
 
     std::vector<XMFLOAT3> trisInside;
-    for ( unsigned int i = 0; i < mesh->Indices.size(); i += 3 ) {
+    for ( unsigned int i = 0; !mesh->Vertices.empty() && i < mesh->Indices.size(); i += 3 ) {
         XMFLOAT3 tri[3];
 
         tri[0] = *mesh->Vertices[mesh->Indices[i]].Position.toXMFLOAT3();

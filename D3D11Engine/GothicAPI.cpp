@@ -3144,6 +3144,7 @@ bool GothicAPI::TraceWorldMesh( const XMFLOAT3& origin, const XMFLOAT3& dir, XMF
     for ( auto const& bit : hitSections ) {
         for ( std::map<MeshKey, WorldMeshInfo*>::iterator it = bit.first->WorldMeshes.begin(); it != bit.first->WorldMeshes.end(); ++it ) {
             float u, v, t;
+            if ( it->second->Vertices.empty() ) continue; // CPU copy freed after upload
 
             for ( unsigned int i = 0; i < it->second->Indices.size(); i += 3 ) {
                 if ( Toolbox::IntersectTri( *it->second->Vertices[it->second->Indices[i]].Position.toXMFLOAT3(),
