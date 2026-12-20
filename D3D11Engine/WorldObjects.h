@@ -289,6 +289,9 @@ struct VobInfo : public BaseVobInfo {
     /** Updates the vobs constantbuffer */
     void UpdateVobConstantBuffer();
 
+    /** Kroniki memory: creates the per-vob constantbuffer on first bind (most static vobs are only drawn instanced) */
+    D3D11ConstantBuffer* EnsureVobConstantBuffer();
+
     /** Constantbuffer which holds this vobs world matrix */
     D3D11ConstantBuffer* VobConstantBuffer;
 

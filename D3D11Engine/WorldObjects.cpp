@@ -15,7 +15,9 @@ void VobInfo::UpdateVobConstantBuffer() {
     VS_ExConstantBuffer_PerInstance cb;
     XMStoreFloat4x4( &cb.World, Vob->GetWorldMatrixXM() );
 
-    VobConstantBuffer->UpdateBuffer( &cb );
+    // Lazily created (EnsureVobConstantBuffer); the CPU-side data below is always updated
+    if ( VobConstantBuffer )
+        VobConstantBuffer->UpdateBuffer( &cb );
 
     XMStoreFloat3( &LastRenderPosition, Vob->GetPositionWorldXM() );
     WorldMatrix = cb.World;
@@ -30,6 +32,15 @@ void VobInfo::UpdateVobConstantBuffer() {
     }
 
     //&WorldMatrix = XMMatrixTranspose(XMLoadFloat4x4(&cb.World));
+}
+
+D3D11ConstantBuffer* VobInfo::EnsureVobConstantBuffer() {
+    if ( !VobConstantBuffer ) {
+        VS_ExConstantBuffer_PerInstance cb;
+        cb.World = WorldMatrix; // kept current by UpdateVobConstantBuffer
+        Engine::GraphicsEngine->CreateConstantBuffer( &VobConstantBuffer, &cb, sizeof( cb ) );
+    }
+    return VobConstantBuffer;
 }
 
 /** Updates the vobs constantbuffer */

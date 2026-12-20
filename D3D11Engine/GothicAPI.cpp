@@ -1892,8 +1892,7 @@ void GothicAPI::OnAddVob( zCVob* vob, zCWorld* world ) {
                 vi->VobSection = &WorldSections[section.x][section.y];
                 vi->VobSection->Vobs.push_back( vi );
 
-                // Create this constantbuffer only for non-inventory vobs because it would be recreated for each vob every frame
-                Engine::GraphicsEngine->CreateConstantBuffer( &vi->VobConstantBuffer, nullptr, sizeof( VS_ExConstantBuffer_PerInstance ) );
+                // Kroniki memory: the constantbuffer is created on first bind (EnsureVobConstantBuffer)
                 vi->UpdateVobConstantBuffer();
 
                 if ( !BspLeafVobLists.empty() ) { // Check if this is the initial loading
@@ -2642,7 +2641,7 @@ void GothicAPI::DrawTransparencyVobs() {
         } else if ( TransVobInfo.normalVob ) {
             g->SetActiveVertexShader( "VS_Ex" );
             g->SetupVS_ExMeshDrawCall();
-            TransVobInfo.normalVob->VobConstantBuffer->BindToVertexShader( 1 );
+            TransVobInfo.normalVob->EnsureVobConstantBuffer()->BindToVertexShader( 1 );
 
             // We need to do Z-prepass first
             g->UnbindActivePS();
