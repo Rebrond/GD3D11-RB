@@ -3095,6 +3095,7 @@ float GothicAPI::TraceVisualInfo( const XMFLOAT3& origin, const XMFLOAT3& dir, B
     for ( auto const& it : visual->Meshes ) {
         for ( unsigned int m = 0; m < it.second.size(); m++ ) {
             MeshInfo* mesh = it.second[m];
+            if ( mesh->Vertices.empty() ) continue; // CPU copy freed after upload (editor picking only)
 
             for ( unsigned int i = 0; i < mesh->Indices.size(); i += 3 ) {
                 if ( Toolbox::IntersectTri( *mesh->Vertices[mesh->Indices[i]].Position.toXMFLOAT3(),
