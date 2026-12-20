@@ -1077,15 +1077,8 @@ void WorldConverter::ExtractProgMeshProtoFromModel( zCModel* model, MeshVisualIn
             it->BaseIndexLocation = offsets[i++];
         }
 
-        MeshInfo* wmi = new MeshInfo;
-        Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshVertexBuffer );
-        Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshIndexBuffer );
-
-        // Init and fill them
-        wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-        wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-
-        meshInfo->FullMesh = wmi;
+        // Kroniki memory: FullMesh was only created and deleted, never drawn - skip its GPU buffers.
+        // The wrap above is kept so BaseIndexLocation stays exactly as before.
     }
 
     // Kroniki memory: free the CPU vertex copy once it is on the GPU (morph meshes keep it).
@@ -1362,15 +1355,8 @@ void WorldConverter::Extract3DSMeshFromVisual2( zCProgMeshProto* visual, MeshVis
             i++;
         }
 
-        MeshInfo* wmi = new MeshInfo;
-        Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshVertexBuffer );
-        Engine::GraphicsEngine->CreateVertexBuffer( &wmi->MeshIndexBuffer );
-
-        // Init and fill them
-        wmi->MeshVertexBuffer->Init( &wrappedVertices[0], wrappedVertices.size() * sizeof( ExVertexStruct ), D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-        wmi->MeshIndexBuffer->Init( &wrappedIndices[0], wrappedIndices.size() * sizeof( unsigned int ), D3D11VertexBuffer::B_INDEXBUFFER, D3D11VertexBuffer::U_IMMUTABLE );
-
-        meshInfo->FullMesh = wmi;
+        // Kroniki memory: FullMesh was only created and deleted, never drawn - skip its GPU buffers.
+        // The wrap above is kept so BaseIndexLocation stays exactly as before.
     }
 
     // Kroniki memory: free the CPU vertex copy once it is on the GPU (morph meshes keep it).
