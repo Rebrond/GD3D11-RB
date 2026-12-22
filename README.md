@@ -10,7 +10,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 - Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
   ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
   after `a83df47`.
-- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB2`.
+- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB3`.
 - Tested only with Gothic II NotR 2.6 fix + The Chronicles of Myrtana (release of 2026-12-21). Gothic 1 and the Spacer builds
   are not included.
 
@@ -59,6 +59,11 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
 `[SunShadowView] ShadowLength=4000`, `[SunShadowCache] RecenterDistance=1500 WindVobsInCache=0`,
 `[SunShadowModels] NearList=1`. Every option set to 0 gives the original SK9 behaviour.
 
+### Fixes
+- **Quicksave crash** with `AtmosphericScattering=0` (RB3): the save thumbnail drew the engine sky outside the normal
+  world render, so the engine polygon clipping pools were never reset and overflowed. The pools are now reset before
+  the engine sky is drawn. Inherited from SK9. Found and fixed by **kwasowsky**.
+
 ### Performance
 - **MT1**: bone matrices of animated models are computed once per frame and shared by the main and shadow passes.
 - **TextureUpload** (`[TextureUpload] Direct=1`): texture mips are written with one update instead of a staging texture per mip.
@@ -101,3 +106,5 @@ All plugins write no log or report files by default (`Log=0`, UnionCrashInfo `Cr
 
 GD3D11 was created by Degenerated (ataulien) and developed further by BonneCW, Keks1, Kirides, SaiyansKing and
 many others; see [`docs/README_upstream.md`](docs/README_upstream.md) and the git history. This build would not exist without their work.
+
+Thanks to **kwasowsky** for the diagnosis and the fix of the quicksave crash (RB3).
