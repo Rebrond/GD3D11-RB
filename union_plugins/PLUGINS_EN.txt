@@ -1,4 +1,4 @@
-OPTIONAL UNION PLUGINS (Gothic II NotR 2.6 fix, tested with Kroniki Myrtany 2026-12-21)
+OPTIONAL UNION PLUGINS (Gothic II NotR 2.6 fix, tested with The Chronicles of Myrtana 2026-12-21)
 ======================================================================================
 
 Install: copy the .dll files you want from "Autorun" into  <game>\system\Autorun\
@@ -18,7 +18,7 @@ FPS AND HITCHES
 ---------------
 UnionWaynetFix
   Fast search for the nearest waypoint (the hottest engine function in towns, ~10% of the frame).
-  Same result as the original. Up to +10 FPS in Kroniki towns.
+  Same result as the original. Up to +10 FPS in The Chronicles of Myrtana towns.
 UnionWayBoxFix
   Once per second the game looks for NPCs to bring in near the player; with many NPCs this grew
   quadratically. Same NPCs, same order, without the small hitch every second.
@@ -43,7 +43,7 @@ UnionFilePrefetch
 HIGH FRAME RATES
 ----------------
 UnionHighFpsFix
-  Kroniki recommends at most 60 FPS because some physics breaks at high frame rates (since its mini
+  The Chronicles of Myrtana recommends at most 60 FPS because some physics breaks at high frame rates (since its mini
   patch the game respects FPS_Limit in SystemPack.ini). If you set a higher limit, this plugin fixes:
   deep water damping (per frame, now per time), slides on steep slopes that stopped every frame, the
   start speed of jumps/falls/slides (measured over 8 frames, now over time), and caps the FPS during

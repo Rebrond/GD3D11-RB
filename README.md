@@ -4,14 +4,14 @@
 > (large language models). If that bothers you, please don't download it.
 
 A modified build of the GD3D11 renderer for **Gothic II: Night of the Raven (2.6 fix)**, made for the mod
-**Kroniki Myrtany / The Chronicles of Myrtana**. It focuses on memory (the 32-bit game runs out of address space)
+**The Chronicles of Myrtana** (Polish: Kroniki Myrtany). It focuses on memory (the 32-bit game runs out of address space)
 and on sun shadows. A few Union plugins with memory and performance fixes come with it.
 
 - Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
   ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
   after `a83df47`.
 - The version label in the top-left corner of the game reads `17.8-rev'SK9-RB2`.
-- Tested only with Gothic II NotR 2.6 fix + Kroniki Myrtany (release of 2026-12-21). Gothic 1 and the Spacer builds
+- Tested only with Gothic II NotR 2.6 fix + The Chronicles of Myrtana (release of 2026-12-21). Gothic 1 and the Spacer builds
   are not included.
 
 ## Installation
@@ -25,7 +25,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 Your existing `system\GD3D11\UserSettings.ini` is not replaced. The new options below use their default values until
 you change them.
 
-Requirements: Union (for the plugins; Kroniki Myrtany already ships it), the **latest** Microsoft Visual C++
+Requirements: Union (for the plugins; The Chronicles of Myrtana already ships it), the **latest** Microsoft Visual C++
 Redistributable v14 for **x86** (the renderer DLLs use `MSVCP140.dll`/`VCRUNTIME140.dll` and are built with a recent
 compiler; an old runtime can fail with "Access Denied (0x45a)"), a GPU with Direct3D 11. The Union plugins need no
 runtime (static CRT).
@@ -33,7 +33,7 @@ runtime (static CRT).
 ## Changes compared to SK9
 
 ### Memory (always on)
-Measured in Kroniki Myrtany, free 32-bit address space after loading the world:
+Measured in The Chronicles of Myrtana, free 32-bit address space after loading the world:
 
 | Change | What it does | Gain |
 |---|---|---|
@@ -62,7 +62,7 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
 - **MT1**: bone matrices of animated models are computed once per frame and shared by the main and shadow passes.
 - **TextureUpload** (`[TextureUpload] Direct=1`): texture mips are written with one update instead of a staging texture per mip.
 - **AniTextureCache** (`[AniTextureCache] Enabled=1`): remembers the engine's texture variant lookups (head/body
-  variants: mods have thousands, the engine walked the whole chain on every draw); +3-6 FPS in Kroniki towns.
+  variants: mods have thousands, the engine walked the whole chain on every draw); +3-6 FPS in The Chronicles of Myrtana towns.
 - **OcclusionFix** (`[OcclusionFix]`): fixes for the hardware occlusion culling (hidden objects still cast sun
   shadows, fewer pop-ins). Occlusion culling itself stays off by default, as in SK9.
 

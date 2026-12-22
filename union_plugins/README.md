@@ -1,7 +1,7 @@
 # Union plugins
 
-Union plugins (x86 DLLs loaded by Union from `system\Autorun`) for Gothic II NotR 2.6 fix, tested with Kroniki
-Myrtany. What each one does: [`PLUGINS_EN.txt`](PLUGINS_EN.txt) / [`PLUGINS_PL.txt`](PLUGINS_PL.txt) (Polish).
+Union plugins (x86 DLLs loaded by Union from `system\Autorun`) for Gothic II NotR 2.6 fix, tested with The Chronicles
+of Myrtana. What each one does: [`PLUGINS_EN.txt`](PLUGINS_EN.txt) / [`PLUGINS_PL.txt`](PLUGINS_PL.txt) (Polish).
 
 - `0UnionStackReserveFix`, `UnionCrashInfo`: installed with the release (`system\Autorun`).
 - All others: optional (`Optional Plugins` folder of the release zip).
