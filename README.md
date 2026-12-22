@@ -107,4 +107,5 @@ All plugins write no log or report files by default (`Log=0`, UnionCrashInfo `Cr
 GD3D11 was created by Degenerated (ataulien) and developed further by BonneCW, Keks1, Kirides, SaiyansKing and
 many others; see [`docs/README_upstream.md`](docs/README_upstream.md) and the git history. This build would not exist without their work.
 
-Thanks to **kwasowsky** for the diagnosis and the fix of the quicksave crash (RB3).
+Thanks to everyone who reported bugs, sent crash dumps and helped test. People who helped with a specific fix
+are named in the release notes and in [`CHANGES.md`](CHANGES.md).
