@@ -23,5 +23,6 @@ This file marks the modifications as required by the GNU GPL v3, section 5a. Eve
 | 2026-12-22 | `a6a2a6f` | Sun shadow options in the advanced menu (Ctrl+F11, 'Sun Shadows' bar), applied at once and saved to UserSettings.ini; release defaults: AllAround=1, TexelSnap=1, SunShadowCache Enabled=1, SkipIndoor=2, NearList=1 |
 | 2026-12-22 | `80afe7a` | Sun Shadows menu: SkipIndoor enum with explicit values; a running cross-fade keeps its own duration when FadeMs changes; version label 17.8-rev'SK9-RB1 |
 | 2026-12-22 | RB2 | UnionCrashInfo: crash reports off by default (`CrashReports=0`), the low-memory warning stays; version label 17.8-rev'SK9-RB2 |
+| 2026-12-22 | RB3 | Quicksave crash fix (AtmosphericScattering=0): the engine polygon clipping pools are reset before the engine sky is drawn, as zCWorld::Render does; the save thumbnail drew the sky outside zCWorld::Render and the pools overflowed into their counter (crash in zCPolygon::ClipToFrustum). Diagnosis and fix by kwasowsky |
 
 The Union plugins in `union_plugins/` and the documents `README.md`, `CHANGES.md`, `THIRD_PARTY_NOTICES.md` were added on 2026-12-22; the original README is now `docs/README_upstream.md`.

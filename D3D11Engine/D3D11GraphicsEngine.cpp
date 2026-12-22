@@ -5105,6 +5105,12 @@ XRESULT D3D11GraphicsEngine::DrawSky() {
         // Draw barrier second
         reinterpret_cast<void( __fastcall* )( zCSkyController_Outdoor* )>( 0x632140 )( Engine::GAPI->GetLoadedWorldInfo()->MainWorld->GetSkyControllerOutdoor() );
         #else
+        #if defined(BUILD_GOTHIC_2_6_fix) && !defined(BUILD_SPACER) && !defined(BUILD_SPACER_NET)
+        // Reset the engine polygon clipping pools like zCWorld::Render does (0x621813). The save thumbnail
+        // renders the sky outside zCWorld::Render, so the pools were never reset and overflowed into their
+        // own counter (crash in zCPolygon::ClipToFrustum on quicksave). Diagnosis by kwasowsky.
+        reinterpret_cast<void( __cdecl* )()>( 0x5B79F0 )();
+        #endif
         Engine::GAPI->GetLoadedWorldInfo()
             ->MainWorld->GetSkyControllerOutdoor()
             ->RenderSkyPre();
