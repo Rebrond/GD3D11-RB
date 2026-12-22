@@ -25,8 +25,10 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 Your existing `system\GD3D11\UserSettings.ini` is not replaced. The new options below use their default values until
 you change them.
 
-Requirements: Union (for the plugins; Kroniki Myrtany already ships it), Visual C++ Redistributable
-2015-2022 (x86), a GPU with Direct3D 11.
+Requirements: Union (for the plugins; Kroniki Myrtany already ships it), the **latest** Microsoft Visual C++
+Redistributable v14 for **x86** (the renderer DLLs use `MSVCP140.dll`/`VCRUNTIME140.dll` and are built with a recent
+compiler; an old runtime can fail with "Access Denied (0x45a)"), a GPU with Direct3D 11. The Union plugins need no
+runtime (static CRT).
 
 ## Changes compared to SK9
 
