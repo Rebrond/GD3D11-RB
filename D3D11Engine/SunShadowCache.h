@@ -15,7 +15,7 @@
 // Without a valid cache (start, after night, settings) the frame is drawn as before.
 //
 // Settings: System\GD3D11\UserSettings.ini [SunShadowCache], read once at start:
-//   Enabled=0          1 = cache on. 0 = original (whole map drawn every frame).
+//   Enabled=1          1 (default) = cache on. 0 = original (whole map drawn every frame).
 //   RecenterDistance=1500  with the cache, the shadow map centre follows the camera after it moved
 //                      this far (Gothic units, 100 = 1 m; the map reaches ~82 m from its centre).
 //                      Original rule (always used with Enabled=0): ~200 units. 200..6000.
@@ -45,7 +45,7 @@
 
 namespace SunShadowCache {
 struct Settings {
-    bool enabled = false;
+    bool enabled = true;
     float recenterDistance = 1500.0f;
     bool windVobsInCache = false;
     float fadeTime = 0.5f;   // seconds; 0 = no cross-fade
@@ -53,8 +53,9 @@ struct Settings {
     std::string logPath;
 };
 
-inline const Settings& Get() {
-    static const Settings s = [] {
+/** Read from UserSettings.ini once; the in-game menu (BaseAntTweakBar, render thread) changes it at runtime */
+inline Settings& Mutable() {
+    static Settings s = [] {
         Settings r;
         char path[MAX_PATH];
         const DWORD len = GetModuleFileNameA( GetModuleHandleA( nullptr ), path, MAX_PATH );
@@ -64,7 +65,7 @@ inline const Settings& Get() {
         if ( slash == std::string::npos ) return r;
         const std::string dir = exe.substr( 0, slash ) + "\\GD3D11\\";
         const std::string ini = dir + "UserSettings.ini";
-        r.enabled = GetPrivateProfileIntA( "SunShadowCache", "Enabled", 0, ini.c_str() ) != 0;
+        r.enabled = GetPrivateProfileIntA( "SunShadowCache", "Enabled", 1, ini.c_str() ) != 0;
         UINT d = GetPrivateProfileIntA( "SunShadowCache", "RecenterDistance", 1500, ini.c_str() );
         d = d < 200 ? 200 : (d > 6000 ? 6000 : d);
         r.recenterDistance = static_cast<float>( d );
@@ -77,6 +78,8 @@ inline const Settings& Get() {
     }();
     return s;
 }
+
+inline const Settings& Get() { return Mutable(); }
 
 /** One shadow view: snapped centre, rendered (quantized) sun direction, map size and scale */
 struct Key {

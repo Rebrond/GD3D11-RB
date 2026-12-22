@@ -67,6 +67,7 @@ protected:
 
     TwBar* Bar_Info;
     TwBar* Bar_HBAO;
+    TwBar* Bar_SunShadows;
     TwBar* Bar_ShaderMakros;
 
     std::string TS_PreferredTexture;

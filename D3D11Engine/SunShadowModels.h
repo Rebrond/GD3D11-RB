@@ -7,14 +7,14 @@
 // when the light is outdoors; skeletal models in the sun pass are not.
 //
 // Settings: System\GD3D11\UserSettings.ini [SunShadowModels], read once at start:
-//   SkipIndoor=0   0 = original: every model in range is drawn into the sun shadow map.
+//   SkipIndoor=2   (default 2) 0 = original: every model in range is drawn into the sun shadow map.
 //                  2 = models standing indoors (zCVob::IsIndoorVob: their ground polygon has a
 //                  lightmap) that are NOT NPCs (mobs: chests, beds, doors...) are left out,
 //                  like indoor static vobs already are. NPCs and the player keep their shadow.
 //                  1 = all indoor models incl. NPCs are left out. Tested 2026-11-11: a character
 //                  loses its sun shadow right after entering a house, also in the doorway where
 //                  the sun still reaches - visibly wrong, kept only for comparison.
-//   NearList=0     1 = the pass walks only the models that can be in range instead of every
+//   NearList=1     1 (default) = the pass walks only the models that can be in range instead of every
 //                  skeletal model of the world (about 4100 in Archolos, ~0.4 ms per frame
 //                  everywhere): models placed in the BSP tree near the shadow centre (list rebuilt
 //                  when a model is added / removed / starts moving or the centre moved 15 m) plus
@@ -31,14 +31,15 @@
 
 namespace SunShadowModels {
 struct Settings {
-    int skipIndoor = 0; // 0 original, 1 all indoor models, 2 indoor models that are not NPCs
-    bool nearList = false;
+    int skipIndoor = 2; // 0 original, 1 all indoor models, 2 indoor models that are not NPCs
+    bool nearList = true;
     bool stats = false;
     std::string logPath;
 };
 
-inline const Settings& Get() {
-    static const Settings s = [] {
+/** Read from UserSettings.ini once; the in-game menu (BaseAntTweakBar, render thread) changes it at runtime */
+inline Settings& Mutable() {
+    static Settings s = [] {
         Settings r;
         char path[MAX_PATH];
         const DWORD len = GetModuleFileNameA( GetModuleHandleA( nullptr ), path, MAX_PATH );
@@ -48,15 +49,17 @@ inline const Settings& Get() {
         if ( slash == std::string::npos ) return r;
         const std::string dir = exe.substr( 0, slash ) + "\\GD3D11\\";
         const std::string ini = dir + "UserSettings.ini";
-        const UINT skip = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 0, ini.c_str() );
+        const UINT skip = GetPrivateProfileIntA( "SunShadowModels", "SkipIndoor", 2, ini.c_str() );
         r.skipIndoor = skip <= 2 ? static_cast<int>( skip ) : 0;
-        r.nearList = GetPrivateProfileIntA( "SunShadowModels", "NearList", 0, ini.c_str() ) != 0;
+        r.nearList = GetPrivateProfileIntA( "SunShadowModels", "NearList", 1, ini.c_str() ) != 0;
         r.stats = GetPrivateProfileIntA( "SunShadowModels", "Stats", 0, ini.c_str() ) != 0;
         r.logPath = dir + "SunShadowModels.log";
         return r;
     }();
     return s;
 }
+
+inline const Settings& Get() { return Mutable(); }
 
 /** Counters of one pass (only filled with Stats=1) */
 struct Pass {

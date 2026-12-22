@@ -17,12 +17,12 @@
 //    shadows stay where they are. Only a change of the (quantized) sun direction moves them.
 //
 // Settings: System\GD3D11\UserSettings.ini [SunShadowView], read once at start:
-//   AllAround=0       1 = vobs outside the view whose shadow can fall into it cast the sun shadow.
+//   AllAround=1       1 (default) = vobs outside the view whose shadow can fall into it cast the sun shadow.
 //                     0 = original (only vobs in the view).
 //   ShadowLength=4000 Gothic units (100 = 1 m) along the sun ray that a shadow is assumed to reach
 //                     from its object. Longer (low sun, tall objects) shadows of objects outside
 //                     the view are cut off. 500..20000.
-//   TexelSnap=0       1 = shadow map centre on the texel grid. 0 = original.
+//   TexelSnap=1       1 (default) = shadow map centre on the texel grid. 0 = original.
 //   Stats=0           1 = every 256 frames one line in System\GD3D11\SunShadowView.log: vobs in
 //                     the sun shadow pass (visible / added), nodes visited, CPU time of the extra
 //                     walk and of building the shadow instance ranges (not the GPU upload).
@@ -42,15 +42,16 @@ class zCCamera;
 
 namespace SunShadowView {
 struct Settings {
-    bool allAround = false;
+    bool allAround = true;
     float shadowLength = 4000.0f;
-    bool texelSnap = false;
+    bool texelSnap = true;
     bool stats = false;
     std::string logPath;
 };
 
-inline const Settings& Get() {
-    static const Settings s = [] {
+/** Read from UserSettings.ini once; the in-game menu (BaseAntTweakBar, render thread) changes it at runtime */
+inline Settings& Mutable() {
+    static Settings s = [] {
         Settings r;
         char path[MAX_PATH];
         const DWORD len = GetModuleFileNameA( GetModuleHandleA( nullptr ), path, MAX_PATH );
@@ -60,17 +61,19 @@ inline const Settings& Get() {
         if ( slash == std::string::npos ) return r;
         const std::string dir = exe.substr( 0, slash ) + "\\GD3D11\\";
         const std::string ini = dir + "UserSettings.ini";
-        r.allAround = GetPrivateProfileIntA( "SunShadowView", "AllAround", 0, ini.c_str() ) != 0;
+        r.allAround = GetPrivateProfileIntA( "SunShadowView", "AllAround", 1, ini.c_str() ) != 0;
         UINT lenU = GetPrivateProfileIntA( "SunShadowView", "ShadowLength", 4000, ini.c_str() );
         lenU = lenU < 500 ? 500 : (lenU > 20000 ? 20000 : lenU);
         r.shadowLength = static_cast<float>( lenU );
-        r.texelSnap = GetPrivateProfileIntA( "SunShadowView", "TexelSnap", 0, ini.c_str() ) != 0;
+        r.texelSnap = GetPrivateProfileIntA( "SunShadowView", "TexelSnap", 1, ini.c_str() ) != 0;
         r.stats = GetPrivateProfileIntA( "SunShadowView", "Stats", 0, ini.c_str() ) != 0;
         r.logPath = dir + "SunShadowView.log";
         return r;
     }();
     return s;
 }
+
+inline const Settings& Get() { return Mutable(); }
 
 /** The sun direction the shadow map is rendered with (DrawLighting): the atmosphere light
     direction, quantized to 1/500 steps with SmoothShadowCameraUpdate ("to get around flickering").

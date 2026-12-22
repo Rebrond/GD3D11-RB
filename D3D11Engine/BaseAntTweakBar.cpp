@@ -3,12 +3,66 @@
 #include "BaseGraphicsEngine.h"
 #include "GSky.h"
 #include "zCMaterial.h"
+#include "SunShadowView.h"
+#include "SunShadowCache.h"
+#include "SunShadowModels.h"
+
+namespace {
+// Sun shadow menu: every change applies at once (the cached static shadow part is rebuilt) and is
+// written to UserSettings.ini next to the log files of the same settings.
+void SunShadowMenuSave( const char* section, const char* key, int value ) {
+    const std::string& log = SunShadowView::Get().logPath;
+    const size_t slash = log.find_last_of( "\\/" );
+    if ( slash == std::string::npos ) return;
+    const std::string ini = log.substr( 0, slash + 1 ) + "UserSettings.ini";
+    WritePrivateProfileStringA( section, key, std::to_string( value ).c_str(), ini.c_str() );
+}
+
+void TW_CALL SetAllAround( const void* v, void* ) {
+    SunShadowView::Mutable().allAround = *static_cast<const bool*>( v );
+    SunShadowCache::HardReset();
+    SunShadowMenuSave( "SunShadowView", "AllAround", SunShadowView::Get().allAround ? 1 : 0 );
+}
+void TW_CALL GetAllAround( void* v, void* ) { *static_cast<bool*>( v ) = SunShadowView::Get().allAround; }
+
+void TW_CALL SetTexelSnap( const void* v, void* ) {
+    SunShadowView::Mutable().texelSnap = *static_cast<const bool*>( v );
+    SunShadowCache::HardReset();
+    SunShadowMenuSave( "SunShadowView", "TexelSnap", SunShadowView::Get().texelSnap ? 1 : 0 );
+}
+void TW_CALL GetTexelSnap( void* v, void* ) { *static_cast<bool*>( v ) = SunShadowView::Get().texelSnap; }
+
+void TW_CALL SetShadowCache( const void* v, void* ) {
+    SunShadowCache::Mutable().enabled = *static_cast<const bool*>( v );
+    SunShadowCache::HardReset();
+    SunShadowMenuSave( "SunShadowCache", "Enabled", SunShadowCache::Get().enabled ? 1 : 0 );
+}
+void TW_CALL GetShadowCache( void* v, void* ) { *static_cast<bool*>( v ) = SunShadowCache::Get().enabled; }
+
+void TW_CALL SetFadeMs( const void* v, void* ) {
+    int ms = *static_cast<const int*>( v );
+    ms = ms < 0 ? 0 : (ms > 3000 ? 3000 : ms);  // same range as the ini
+    SunShadowCache::Mutable().fadeTime = ms / 1000.0f;
+    SunShadowMenuSave( "SunShadowCache", "FadeMs", ms );
+}
+void TW_CALL GetFadeMs( void* v, void* ) {
+    *static_cast<int*>( v ) = static_cast<int>( SunShadowCache::Get().fadeTime * 1000.0f + 0.5f );
+}
+
+void TW_CALL SetSkipIndoor( const void* v, void* ) {
+    const int s = *static_cast<const int*>( v );
+    SunShadowModels::Mutable().skipIndoor = s >= 0 && s <= 2 ? s : 0;
+    SunShadowMenuSave( "SunShadowModels", "SkipIndoor", SunShadowModels::Get().skipIndoor );
+}
+void TW_CALL GetSkipIndoor( void* v, void* ) { *static_cast<int*>( v ) = SunShadowModels::Get().skipIndoor; }
+}
 
 #pragma comment(lib, "AntTweakBar.lib")
 
 BaseAntTweakBar::BaseAntTweakBar() {
     Bar_General = nullptr;
     Bar_HBAO = nullptr;
+    Bar_SunShadows = nullptr;
     Bar_Info = nullptr;
     Bar_ShaderMakros = nullptr;
     Bar_TextureSettings = nullptr;
@@ -324,6 +378,21 @@ XRESULT BaseAntTweakBar::Init() {
     TwEnumVal hbaoStepCounts[] = { {0, "4"}, {1, "8"} };
     TwType hbaoStepCountType = TwDefineEnum( "GFSDK_SSAO_STEP_COUNT", hbaoStepCounts, 2 );
     TwAddVarRW( Bar_HBAO, "SSAO steps", hbaoStepCountType, &Engine::GAPI->GetRendererState().RendererSettings.HbaoSettings.SsaoStepCount, nullptr );
+
+    /** --- sun shadows (GD3D11-RB changes) --- */
+    Bar_SunShadows = TwNewBar( "SunShadows" );
+    TwDefine( " SunShadows label='Sun Shadows' position='1000 360' size='260 160' valueswidth=70 " );
+    TwAddVarCB( Bar_SunShadows, "Shadows from off-screen objects", TW_TYPE_BOOLCPP, SetAllAround, GetAllAround, nullptr,
+        " help='Objects outside the view (behind the camera) still cast their sun shadow into it. Off = original.' " );
+    TwAddVarCB( Bar_SunShadows, "Stable shadow edges", TW_TYPE_BOOLCPP, SetTexelSnap, GetTexelSnap, nullptr,
+        " help='Shadow map aligned to its texel grid: edges do not shimmer when the map moves. Off = original.' " );
+    TwAddVarCB( Bar_SunShadows, "Static shadow cache", TW_TYPE_BOOLCPP, SetShadowCache, GetShadowCache, nullptr,
+        " help='The static part of the sun shadow is drawn once and reused (faster). Off = original.' " );
+    TwAddVarCB( Bar_SunShadows, "Sun step fade (ms)", TW_TYPE_INT32, SetFadeMs, GetFadeMs, nullptr,
+        " min=0 max=3000 step=50 help='Cross-fade when the sun direction steps (shadow cache only). 0 = switch at once.' " );
+    TwType skipIndoorType = TwDefineEnumFromString( "SunShadowSkipIndoorEnum", "0 {Off (original)}, 1 {All indoor models}, 2 {Indoor, not NPCs}" );
+    TwAddVarCB( Bar_SunShadows, "Skip indoor models", skipIndoorType, SetSkipIndoor, GetSkipIndoor, nullptr,
+        " help='Models inside buildings left out of the sun shadow (they cannot receive sun). Faster in towns.' " );
 
     Bar_ShaderMakros = TwNewBar( "ShaderMakros" );
     TwDefine( " ShaderMakros position='1200 0'" );
