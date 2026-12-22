@@ -702,6 +702,10 @@ int wmain(int argc, wchar_t** argv) {
   SetEvent(ready_event);
   const std::filesystem::path root(argv[4]);
   const auto ini = (root.parent_path() / L"UnionCrashInfo.ini").wstring();
+  // Crash reports (report.md, discord.md, crash.dmp, early alarms) only with CrashReports=1;
+  // the memory measurement for the in-game warning always runs.
+  const bool crash_reports = GetPrivateProfileIntW(L"UnionCrashInfo", L"CrashReports", 0,
+                                                   ini.c_str()) == 1;
   const bool full_memory = GetPrivateProfileIntW(L"UnionCrashInfo", L"DumpFullMemory", 0,
                                                  ini.c_str()) == 1;
   const DWORD module_ms = std::clamp<DWORD>(
@@ -727,21 +731,24 @@ int wmain(int argc, wchar_t** argv) {
   for (;;) {
     const DWORD which = WaitForMultipleObjects(3, waits, FALSE, sample_ms);
     if (which == WAIT_OBJECT_0) {
-      try {
-        read_game_snapshot(*shared, *snapshot, *scratch);
-        refresh_memory(process, environment);
-        merge_environment(*snapshot, environment, GetTickCount64(), shared->session_nonce, pid);
-        write_crash(root, process, pid, *snapshot, shared->crash, true, 0, full_memory,
-                    shared->sample_failures);
-      } catch (...) { /* The parent must be released even if reporting fails. */ }
+      if (crash_reports) {
+        try {
+          read_game_snapshot(*shared, *snapshot, *scratch);
+          refresh_memory(process, environment);
+          merge_environment(*snapshot, environment, GetTickCount64(), shared->session_nonce, pid);
+          write_crash(root, process, pid, *snapshot, shared->crash, true, 0, full_memory,
+                      shared->sample_failures);
+        } catch (...) { /* The parent must be released even if reporting fails. */ }
+      }
       SetEvent(done_event);
+      if (!crash_reports) RemoveDirectoryW(root.c_str());  // Succeeds only when the directory is empty.
       break;
     }
     if (which == WAIT_OBJECT_0 + 1) break;
     if (which == WAIT_OBJECT_0 + 2) {
       DWORD exit_code = 0;
       GetExitCodeProcess(process, &exit_code);
-      if (!shared->clean_shutdown) {
+      if (crash_reports && !shared->clean_shutdown) {
         try {
           read_game_snapshot(*shared, *snapshot, *scratch);
           merge_environment(*snapshot, environment, GetTickCount64(), shared->session_nonce, pid);
@@ -781,7 +788,7 @@ int wmain(int argc, wchar_t** argv) {
         if (record_risk(environment, now, shared->session_nonce, flags)) {
           read_game_snapshot(*shared, *snapshot, *scratch);
           merge_environment(*snapshot, environment, now, shared->session_nonce, pid);
-          write_precrash(root, *snapshot, shared->session_nonce);
+          if (crash_reports) write_precrash(root, *snapshot, shared->session_nonce);
         }
       } catch (...) { /* A failed sample must not stop crash capture. */ }
       continue;

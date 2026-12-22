@@ -10,7 +10,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 - Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
   ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
   after `a83df47`.
-- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB1`.
+- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB2`.
 - Tested only with Gothic II NotR 2.6 fix + Kroniki Myrtany (release of 2026-12-21). Gothic 1 and the Spacer builds
   are not included.
 
@@ -71,14 +71,15 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
 Installed with the `system` folder:
 - **0UnionStackReserveFix**: Gothic2.exe declares an 8 MB stack for every new thread (the NVIDIA driver alone starts
   dozens); the plugin lowers the default to 1 MB in memory (the exe is not changed). About +250 MB of free address space.
-- **UnionCrashInfo** (+ `UnionCrashInfoHelper.exe`): writes a crash report (`system\UnionCrashInfo\crash_*`) and shows
-  an orange warning in the top-right corner when the game is close to running out of memory. The memory meter and
-  the memory log are off (`UnionCrashInfo.ini`).
+- **UnionCrashInfo** (+ `UnionCrashInfoHelper.exe`, which measures the memory from outside the game): shows an orange
+  warning in the top-right corner when the game is close to running out of memory, so you can save in time. Crash
+  reports, the memory meter and the memory log are off (`CrashReports=0`, `ShowMemoryMeter=0`, `MemoryLogMs=0` in
+  `UnionCrashInfo.ini`).
 
 Optional (copy by hand, see `Optional Plugins\README_EN.txt`): UnionSoundCacheFix, UnionWaynetFix, UnionWayBoxFix,
 UnionSpawnSpread, UnionRayTurboPrebuild, UnionFloorFix, UnionAniTexFix, UnionFilePrefetch, UnionHighFpsFix.
 
-All plugins write no log files by default (`Log=0` in their ini). Sources: [`union_plugins/`](union_plugins).
+All plugins write no log or report files by default (`Log=0`, UnionCrashInfo `CrashReports=0`). Sources: [`union_plugins/`](union_plugins).
 
 ## Building
 
