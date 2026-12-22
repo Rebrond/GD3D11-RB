@@ -71,10 +71,10 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
 Installed with the `system` folder:
 - **0UnionStackReserveFix**: Gothic2.exe declares an 8 MB stack for every new thread (the NVIDIA driver alone starts
   dozens); the plugin lowers the default to 1 MB in memory (the exe is not changed). About +250 MB of free address space.
-- **UnionCrashInfo** (+ `UnionCrashInfoHelper.exe`, which measures the memory from outside the game): shows an orange
-  warning in the top-right corner when the game is close to running out of memory, so you can save in time. Crash
-  reports, the memory meter and the memory log are off (`CrashReports=0`, `ShowMemoryMeter=0`, `MemoryLogMs=0` in
-  `UnionCrashInfo.ini`).
+- **UnionCrashInfo** (+ `UnionCrashInfoHelper.exe`, which measures the game's memory from outside): when the game is
+  close to running out of memory, an orange warning appears in the top-right corner so you can save in time
+  (`ShowMemoryWarning=1`). Off by default: crash reports (`CrashReports=0`), the always-on memory numbers
+  (`ShowMemoryMeter=0`) and the memory log file (`MemoryLogMs=0`).
 
 Optional (copy by hand, see `Optional Plugins\README_EN.txt`): UnionSoundCacheFix, UnionWaynetFix, UnionWayBoxFix,
 UnionSpawnSpread, UnionRayTurboPrebuild, UnionFloorFix, UnionAniTexFix, UnionFilePrefetch, UnionHighFpsFix.
