@@ -390,7 +390,8 @@ XRESULT BaseAntTweakBar::Init() {
         " help='The static part of the sun shadow is drawn once and reused (faster). Off = original.' " );
     TwAddVarCB( Bar_SunShadows, "Sun step fade (ms)", TW_TYPE_INT32, SetFadeMs, GetFadeMs, nullptr,
         " min=0 max=3000 step=50 help='Cross-fade when the sun direction steps (shadow cache only). 0 = switch at once.' " );
-    TwType skipIndoorType = TwDefineEnumFromString( "SunShadowSkipIndoorEnum", "0 {Off (original)}, 1 {All indoor models}, 2 {Indoor, not NPCs}" );
+    TwEnumVal skipIndoorValues[] = { {0, "Off (original)"}, {1, "All indoor models"}, {2, "Indoor models except NPCs"} };
+    TwType skipIndoorType = TwDefineEnum( "SunShadowSkipIndoorEnum", skipIndoorValues, 3 );
     TwAddVarCB( Bar_SunShadows, "Skip indoor models", skipIndoorType, SetSkipIndoor, GetSkipIndoor, nullptr,
         " help='Models inside buildings left out of the sun shadow (they cannot receive sun). Faster in towns.' " );
 

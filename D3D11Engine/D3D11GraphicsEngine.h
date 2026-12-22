@@ -408,6 +408,7 @@ protected:
     XMFLOAT4X4 SunShadowPrevView, SunShadowPrevProj;
     XMFLOAT3 SunShadowPrevPos, SunShadowPrevLookAt, SunShadowPrevCenter;
     float SunShadowFadeLeft = 0.0f;
+    float SunShadowFadeTotal = 0.0f;  // duration of the running fade (FadeMs may change in the menu meanwhile)
     bool EnsureSunShadowFadeResources();
 
     /** Modulate Quad Marks */

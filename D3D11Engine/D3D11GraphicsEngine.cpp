@@ -5558,6 +5558,7 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
                 SunShadowPrevLookAt = SunShadowCacheLookAt;
                 SunShadowPrevCenter = ssc.validKey.center;
                 SunShadowFadeLeft = sscs.fadeTime;
+                SunShadowFadeTotal = sscs.fadeTime;
                 if ( sscs.stats ) ++ssc.fades;
                 if ( !EnsureSunShadowCacheTexture() ) {
                     // no texture to build into: draw everything this frame (the full set is in A)
@@ -5878,8 +5879,8 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
     scb.SQ_ShadowProj = cr.ProjectionReplacement;
     // SunShadowCache cross-fade: previous map weight eases from 1 to 0
     scb.SQ_ShadowFade = 0.0f;
-    if ( SunShadowFadeLeft > 0.0f && SunShadowPrevMap && SunShadowCache::Get().fadeTime > 0.0f ) {
-        const float t = std::min( 1.0f, SunShadowFadeLeft / SunShadowCache::Get().fadeTime );
+    if ( SunShadowFadeLeft > 0.0f && SunShadowPrevMap && SunShadowFadeTotal > 0.0f ) {
+        const float t = std::min( 1.0f, SunShadowFadeLeft / SunShadowFadeTotal );
         scb.SQ_ShadowFade = t * t * (3.0f - 2.0f * t);
         scb.SQ_ShadowViewPrev = SunShadowPrevView;
         scb.SQ_ShadowProjPrev = SunShadowPrevProj;
