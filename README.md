@@ -17,7 +17,8 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 ## Installation
 
 1. Back up your `Gothic II\system` folder (at least `ddraw.dll`, the `GD3D11` folder and `Autorun`).
-2. Download the release zip and copy the content of its `system` folder into the game's `system` folder
+2. Download the latest release zip ([GD3D11-RB.zip](https://github.com/Rebrond/GD3D11-RB/releases/latest/download/GD3D11-RB.zip),
+   always the newest version) and copy the content of its `system` folder into the game's `system` folder
    (overwrite when asked). This installs the renderer and two Union plugins (see below).
 3. Optional: copy the plugins you want from `Optional Plugins\Autorun` into `system\Autorun` and their `.ini` files
    into `system`. `Optional Plugins\README_EN.txt` describes each one.
