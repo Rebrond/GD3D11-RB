@@ -1,0 +1,53 @@
+OPCJONALNE PLUGINY UNION (Gothic II NK 2.6 fix, testowane z Kronikami Myrtany 2026-12-21)
+=========================================================================================
+
+Instalacja: wybrane pliki .dll z folderu "Autorun" skopiuj do   <gra>\system\Autorun\
+            a plik .ini o tej samej nazwie do                     <gra>\system\
+Usuniecie:  usun .dll z system\Autorun (albo wylacz przelacznik w jego .ini).
+Zaden plugin nie zapisuje logu, dopoki nie ustawisz Log=1 w jego .ini.
+Kazdy plugin sprawdza dokladnie Gothic2.exe (2.6 fix) i kod, ktory zmienia; jesli cos sie nie zgadza, pozostaje nieaktywny.
+
+PAMIEC
+------
+UnionSoundCacheFix
+  Silnik przestawal zwalniac dzwieki, gdy najstarszy byl dzwiekiem animacji: w 3 h gry 430-513 MB
+  dzwiekow zamiast limitu 38 MB. Plugin zwalnia stare, nieuzywane dzwieki (powyzej 160 MB, do 120 MB)
+  i zapamietuje te, ktore byly potrzebne ponownie, zeby nastepnym razem je zatrzymac.
+
+FPS I PRZYCIECIA
+----------------
+UnionWaynetFix
+  Szybkie szukanie najblizszego punktu sciezki (najgoretsza funkcja silnika w miastach, ok. 10% klatki).
+  Wynik taki sam jak w oryginale. Do +10 FPS w miastach Kronik.
+UnionWayBoxFix
+  Raz na sekunde gra szuka NPC do wstawienia w poblizu gracza; przy wielu NPC koszt rosl z kwadratem.
+  Ci sami NPC w tej samej kolejnosci, bez malego przyciecia co sekunde.
+UnionSpawnSpread
+  Gdy kilku NPC naraz wchodzi w zasieg, gra wstawiala ich wszystkich w jednej klatce (13-30 ms).
+  Plugin wstawia ich po jednym na klatke (pojawiaja sie w ciagu kilkudziesieciu milisekund).
+UnionRayTurboPrebuild
+  Otwarcie ekwipunku (albo opisu przedmiotu) kasowalo drzewa promieni calego swiata gry; gra budowala
+  je potem od nowa w trakcie biegania: serie przyciec po ok. 60 ms przez ok. 20 s. Keep=1 to naprawia.
+  Mode=prebuild (domyslnie wylaczone) buduje tez brakujace drzewa przy wczytaniu (do 150 MB).
+UnionFloorFix
+  Efekty czasteczkowe, animowane tekstury i migoczace swiatla zaokraglaja liczby wolna funkcja floor(),
+  ktora dwa razy na wywolanie przestawia tryb procesora. Zastapiona szybka wersja o identycznym wyniku
+  (ok. 0,2 ms na klatke).
+UnionAniTexFix
+  Zapamietuje wyszukiwanie wariantow tekstur (glowy, ciala). UWAGA: ten GD3D11 robi to sam
+  ([AniTextureCache] Enabled=1); wtedy plugin pozostaje nieaktywny. Przydaje sie przy DX7 lub innym rendererze.
+UnionFilePrefetch
+  Przy starcie gry czyta raz w tle archiwa gry (niski priorytet, ok. 2,6 GB), a Windows trzyma je w
+  pamieci podrecznej (RAM poza gra). Mniej przyciec przy pierwszym wczytaniu tekstury lub modelu,
+  szczegolnie po restarcie komputera. Pamiec gry rosnie tylko o ok. 1 MB. Enabled=0 = wylaczone.
+
+WYSOKIE FPS
+-----------
+UnionHighFpsFix
+  Kroniki zalecaja najwyzej 60 FPS, bo czesc fizyki psuje sie przy wysokim FPS (od mini patcha gra
+  respektuje FPS_Limit z SystemPack.ini). Jesli ustawisz wyzszy limit, plugin naprawia: tlumienie
+  w glebokiej wodzie (bylo na klatke, teraz na czas), slizg po stromym zboczu przerywany w kazdej
+  klatce, predkosc startowa skoku/upadku/slizgu (byla z 8 klatek, teraz z czasu), oraz ogranicza FPS
+  w cutscenkach (60), w ktorych animacje NPC potrafily przyspieszac i blokowac scene (bez limitu
+  w zwyklych rozmowach). Kazda poprawke mozna wylaczyc w UnionHighFpsFix.ini.
+  Na razie testowany przez kilku graczy.

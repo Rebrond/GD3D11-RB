@@ -1,0 +1,51 @@
+OPTIONAL UNION PLUGINS (Gothic II NotR 2.6 fix, tested with Kroniki Myrtany 2026-12-21)
+======================================================================================
+
+Install: copy the .dll files you want from "Autorun" into  <game>\system\Autorun\
+         and the .ini file with the same name into           <game>\system\
+Remove:  delete the .dll from system\Autorun (or set the switch in its .ini to off).
+No plugin writes a log file unless you set Log=1 in its .ini.
+Every plugin checks the exact Gothic2.exe (2.6 fix) and the code it changes; if something differs it stays inactive.
+
+MEMORY
+------
+UnionSoundCacheFix
+  The engine stopped freeing sounds when the oldest one was an animation sound: in a 3 h session
+  430-513 MB of sounds instead of the 38 MB limit. The plugin frees old, unused sounds (above 160 MB,
+  down to 120 MB) and remembers sounds that were needed again, so they are kept next time.
+
+FPS AND HITCHES
+---------------
+UnionWaynetFix
+  Fast search for the nearest waypoint (the hottest engine function in towns, ~10% of the frame).
+  Same result as the original. Up to +10 FPS in Kroniki towns.
+UnionWayBoxFix
+  Once per second the game looks for NPCs to bring in near the player; with many NPCs this grew
+  quadratically. Same NPCs, same order, without the small hitch every second.
+UnionSpawnSpread
+  When several NPCs come into range at once, the game inserted all of them in one frame (13-30 ms).
+  The plugin inserts them one per frame (they appear within a few tens of milliseconds).
+UnionRayTurboPrebuild
+  Opening the inventory (or an item description) deleted the ray trees of the whole game world;
+  the game then rebuilt them while running: series of ~60 ms hitches for ~20 s. Keep=1 fixes that.
+  Mode=prebuild (off by default) also builds missing trees while loading (uses up to 150 MB).
+UnionFloorFix
+  Particle effects, animated textures and flickering lights round numbers with a slow floor() that
+  switches the CPU rounding mode twice per call. Replaced by a bit-identical fast version (~0.2 ms/frame).
+UnionAniTexFix
+  Remembers texture variant lookups (heads/bodies). NOTE: this GD3D11 build already does the same
+  ([AniTextureCache] Enabled=1); with it the plugin stays inactive. Useful with DX7 or another renderer.
+UnionFilePrefetch
+  At game start reads the game archives once in the background (low priority, ~2.6 GB), so Windows
+  keeps them in its file cache (RAM outside the game). Fewer hitches when a texture or model is seen
+  for the first time, especially after a PC restart. Game memory grows by only ~1 MB. Enabled=0 = off.
+
+HIGH FRAME RATES
+----------------
+UnionHighFpsFix
+  Kroniki recommends at most 60 FPS because some physics breaks at high frame rates (since its mini
+  patch the game respects FPS_Limit in SystemPack.ini). If you set a higher limit, this plugin fixes:
+  deep water damping (per frame, now per time), slides on steep slopes that stopped every frame, the
+  start speed of jumps/falls/slides (measured over 8 frames, now over time), and caps the FPS during
+  cutscenes (60), where NPC animations could speed up and stall the scene (not in normal dialogues).
+  Each fix can be switched off in UnionHighFpsFix.ini. Tested by a few players so far.

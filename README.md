@@ -1,91 +1,99 @@
-# GD3D11 (Gothic Direct3D 11) Renderer [![GitHub Actions](https://github.com/kirides/GD3D11/actions/workflows/build.yml/badge.svg)](https://github.com/Kirides/GD3D11/actions) [![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/Kirides/GD3D11?include_prereleases)](https://github.com/Kirides/GD3D11/releases)
+# GD3D11-RB
 
-This mod for the games **Gothic** and **Gothic II** brings the engine of those games into a more modern state. Through a custom implementation of the DirectDraw-API and using hooking and assembler-code-modifications of Gothic's internal engine calls, this mod completely replaces Gothic's old rendering architecture.
+> **Built on SaiyansKing's GD3D11 17.8-rev.SK9.** The changes in this repository were made with the help of AI tools
+> (large language models). If that bothers you, please don't download it.
 
-The new renderer is able to utilize more of the current GPU generation's power. Since Gothic's engine in its original state tries to cull as much as possible, this takes a lot of work from the CPU, which was slowing down the game even on today's processors. While the original renderer did a really great job with the tech from 2002, GPUs have grown much faster. And now, that they can actually use their power to render, we not only get a big performance boost on most systems, but also more features:
+A modified build of the GD3D11 renderer for **Gothic II: Night of the Raven (2.6 fix)**, made for the mod
+**Kroniki Myrtany / The Chronicles of Myrtana**. It focuses on memory (the 32-bit game runs out of address space)
+and on sun shadows. A few Union plugins with memory and performance fixes come with it.
 
-* Dynamic Shadows
-* Increased draw distance
-* Increased Performance
-* HBAO+
-* Water refractions
-* Atmospheric Scattering
-* Heightfog
-* Normalmapping
-* Full DynamicLighting
-* Vegetationgeneration
-* Hardware Tessellation
-* Editor-Panel to insert some of the renderers features into the world
-* Custom-Built UI-Framework based on Direct2D
-* Rewritten bink player for better compatibility with bink videos
-* FPS-Limiter
+- Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
+  ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
+  after `a83df47`.
+- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB1`.
+- Tested only with Gothic II NotR 2.6 fix + Kroniki Myrtany (release of 2026-12-21). Gothic 1 and the Spacer builds
+  are not included.
 
-## Installation & Usage
-> **Note**: In the past there used to be separate files for Gothic 1 and Gothic 2, this has now changed since the mod will automatically detect the game.
-1. Download the **GD3D11-*LATEST_VERSION*-ci.zip** file from the **Assets** section in the latest release of this repository (e.g. [kirides/releases](https://github.com/kirides/GD3D11/releases/latest)).
-3. Unpack the zip file and copy the content into the `Gothic\system\` or `Gothic2\system\` game folder.
-4. When starting the game you should see the version number of GD3D11 in the top-left corner.
-5. As soon as you start the game for the first time after the installation you should press F11 to open the renderer menu and press `Apply(*)`. This saves all the options to `Gothic(2)\system\GD3D11\UserSettings.ini`.
+## Installation
 
-## Bugs & Problems
+1. Back up your `Gothic II\system` folder (at least `ddraw.dll`, the `GD3D11` folder and `Autorun`).
+2. Download the release zip and copy the content of its `system` folder into the game's `system` folder
+   (overwrite when asked). This installs the renderer and two Union plugins (see below).
+3. Optional: copy the plugins you want from `Optional Plugins\Autorun` into `system\Autorun` and their `.ini` files
+   into `system`. `Optional Plugins\README_EN.txt` describes each one.
 
-> **Note**: If you have problems with launching game after installing GD3D11 - for example getting Access Denied(0x45a), reinstall your Visual C++ Redistributable for Visual Studio 2015-2022 to latest version from Microsoft page, mod stopped working on older VCR due to some Microsoft changes in Platform Toolset.
+Your existing `system\GD3D11\UserSettings.ini` is not replaced. The new options below use their default values until
+you change them.
+
+Requirements: Union (for the plugins; Kroniki Myrtany already ships it), Visual C++ Redistributable
+2015-2022 (x86), a GPU with Direct3D 11.
+
+## Changes compared to SK9
+
+### Memory (always on)
+Measured in Kroniki Myrtany, free 32-bit address space after loading the world:
+
+| Change | What it does | Gain |
+|---|---|---|
+| A | frees the CPU copies of world and static mesh vertices after they are uploaded to the GPU | ~+400 MB |
+| B | creates the per-object constant buffer only when the object is drawn on its own (most are drawn instanced) | ~+120 MB |
+| D | does not create GPU buffers for the unused "FullMesh" copy of static meshes | ~+20 MB |
+| WorldConverter | world mesh conversion keeps less temporary data | (part of the base fix) |
+| N1 | point light shadow cache no longer keeps unused world geometry copies (also fixes wrong torch shadow geometry) | |
+
+Side effect of A: vob picking in the renderer's own editor panel is disabled (players do not use it).
+
+### Sun shadows (options in Ctrl+F11 → "Sun Shadows")
+| Option | Default | What it does |
+|---|---|---|
+| Shadows from off-screen objects | on | objects outside the view (behind the camera) still cast their sun shadow into it, so shadows no longer appear and disappear when the camera turns |
+| Stable shadow edges | on | the shadow map moves in whole texels, edges do not shimmer when it re-centres |
+| Static shadow cache | on | the static part of the sun shadow (terrain, buildings) is drawn once and reused; only moving objects are drawn every frame (~60% fewer objects in the shadow pass) |
+| Sun step fade (ms) | 500 | the sun direction changes in small steps; with the cache on, the old and new shadow are cross-faded instead of jumping |
+| Skip indoor models | Indoor models except NPCs | models inside buildings (which never receive sun) are left out of the sun shadow; ~0.5 ms per frame in towns |
+
+The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. More settings (ini only):
+`[SunShadowView] ShadowLength=4000`, `[SunShadowCache] RecenterDistance=1500 WindVobsInCache=0`,
+`[SunShadowModels] NearList=1`. Every option set to 0 gives the original SK9 behaviour.
+
+### Performance
+- **MT1**: bone matrices of animated models are computed once per frame and shared by the main and shadow passes.
+- **TextureUpload** (`[TextureUpload] Direct=1`): texture mips are written with one update instead of a staging texture per mip.
+- **AniTextureCache** (`[AniTextureCache] Enabled=1`): remembers the engine's texture variant lookups (head/body
+  variants: mods have thousands, the engine walked the whole chain on every draw); +3-6 FPS in Kroniki towns.
+- **OcclusionFix** (`[OcclusionFix]`): fixes for the hardware occlusion culling (hidden objects still cast sun
+  shadows, fewer pop-ins). Occlusion culling itself stays off by default, as in SK9.
+
+## Included Union plugins
+
+Installed with the `system` folder:
+- **0UnionStackReserveFix**: Gothic2.exe declares an 8 MB stack for every new thread (the NVIDIA driver alone starts
+  dozens); the plugin lowers the default to 1 MB in memory (the exe is not changed). About +250 MB of free address space.
+- **UnionCrashInfo** (+ `UnionCrashInfoHelper.exe`): writes a crash report (`system\UnionCrashInfo\crash_*`) and shows
+  an orange warning in the top-right corner when the game is close to running out of memory. The memory meter and
+  the memory log are off (`UnionCrashInfo.ini`).
+
+Optional (copy by hand, see `Optional Plugins\README_EN.txt`): UnionSoundCacheFix, UnionWaynetFix, UnionWayBoxFix,
+UnionSpawnSpread, UnionRayTurboPrebuild, UnionFloorFix, UnionAniTexFix, UnionFilePrefetch, UnionHighFpsFix.
+
+All plugins write no log files by default (`Log=0` in their ini). Sources: [`union_plugins/`](union_plugins).
 
 ## Building
 
-### Latest version
-
-Building the mod is currently only possible with windows, but should be easy to do for anyone. To build the mod, you need to do the following:
-
-- Download & install **Git** (or any Git client) and clone this GitHub repository to get the GD3D11 code.
-- Download & install **Microsoft Visual Studio 2019** (Community Edition is fine, make sure to enable C++ Tools during installation!). Might work on 2015 or 2017 but untested.
-- ~~Download ... DirectX SDK ...~~ Not dependent on DirectX SDK anymore.
-- Optional: Set environment variables "G2_SYSTEM_PATH" and/or "G1_SYSTEM_PATH", which should point to the "system"-folders of the games.
-
-To build GD3D11, open its solution file (.sln) with Visual Studio. It will the load all the required projects. There are multiple build targets, one for release and one for developing / testing, for both games each:
-
-* Gothic 2 Release using AVX2: "Release_AVX2"
-* Gothic 1 Release using AVX2: "Release_G1_AVX2"
-* Gothic 2 Release using AVX: "Release_AVX"
-* Gothic 1 Release using AVX: "Release_G1_AVX"
-* Gothic 2 Release using old SSE2: "Release"
-* Gothic 1 Release using old SSE2: "Release_G1"
-* Gothic 2 Develop: "Release_NoOpt"
-* Gothic 1 Develop: "Release_NoOpt_G1"
-
-> **Note**: A real "debug" build is not possible, since mixing debug- and release-DLLs is not allowed, but for the Develop targets optimization is turned off, which makes it possible to use the debugger from Visual Studio with the built DLL when using a Develop target.
-
-Select the target for which you want to built (if you don't want to create a release, select one of the Develop targets), then build the solution. When the C++ build has completed successfully, the DLL with the built code and all needed files (pdb, shaders) will be copied into the game directory as you specified with the environment variables.
-
-After that, the game will be automatically started and should now run with the GD3D11 code that you just built.
-
-When using a Develop target, you might get several exceptions during the start of the game. This is normal and you can safely continue to run the game for all of them (press continue, won't work for "real" exceptions of course).
-When using a Release target, those same exceptions will very likely stop the execution of the game, which is why you should use Develop targets from Visual Studio and test your release builds by starting Gothic 1/2 directly from the game folder yourself.
-
-### Producing the Redistributables
-- Compile all versions (e.g. by running `BuildAll.bat`)
-- Run `CreateRedist_All.bat` to create separate zip files containing the required files
-> **Note**: On CI this process is different. Release builds will bundle all DLL files (SpacerNET is a seperate build) and the launcher will decide which version should be used at runtime. Therefore there is only one zip file for Gothic 1 and Gothic 2.
-
-### Dependencies
-
-- HBAO+ files from [dboleslawski/VVVV.HBAOPlus](https://github.com/dboleslawski/VVVV.HBAOPlus/tree/master/Dependencies/NVIDIA-HBAOPlus)
-- [AntTweakBar](https://sourceforge.net/projects/anttweakbar/)
-- [assimp](https://github.com/assimp/assimp)
-
-## Special Thanks
-
-... to the following people
-
-- [@ataulien](https://github.com/ataulien) (Degenerated @ WoG) for creating this project.
-- [@BonneCW](https://github.com/BonneCW) (Bonne6 @ WoG) for providing the base for this modified version.
-- [@lucifer602288](https://github.com/lucifer602288) (Keks1 @ WoG) for testing, helping with conversions and implementing several features.
-- [@SaiyansKing](https://github.com/SaiyansKing) for fixing a lot of issues and adding major features.
-
-<a href="https://github.com/kirides/GD3D11/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=kirides/GD3D11" />
-</a>
+- Renderer: Visual Studio 2022 or newer with C++ x86 tools; open `Direct3D7Wrapper.sln` (NuGet restore) and build
+  `Release` (g2a.dll), `Release_AVX` (g2a_avx.dll) or `Release_AVX2` (g2a_avx2.dll). The output `ddraw.dll` is
+  renamed to `system\GD3D11\Bin\g2a*.dll`; the loader `ddraw.dll` in `system` is the unchanged SK9 one.
+- Plugins: `union_plugins\build_all.bat` (set `VCVARS` if Visual Studio is not in the default folder, and `GOTHIC_API`
+  to a checkout of [gothic-api](https://gitlab.com/union-framework/gothic-api) for UnionCrashInfo).
 
 ## License
 
-- HBAO+ is licensed under [GameWorks Binary SDK EULA](https://developer.nvidia.com/gameworks-sdk-eula)
+- GD3D11 and our changes: **GNU GPL v3** (`LICENSE`), as upstream. `CHANGES.md` lists what we changed.
+- Union plugins in `union_plugins/`: GNU GPL v3.
+- Third-party parts keep their own licenses, see `THIRD_PARTY_NOTICES.md` (HBAO+ is under the NVIDIA GameWorks
+  Binary SDK EULA).
+
+## Credits
+
+GD3D11 was created by Degenerated (ataulien) and developed further by BonneCW, Keks1, Kirides, SaiyansKing and
+many others; see [`docs/README_upstream.md`](docs/README_upstream.md) and the git history. This build would not exist without their work.

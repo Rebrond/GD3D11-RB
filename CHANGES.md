@@ -1,0 +1,26 @@
+# Changes compared to SaiyansKing GD3D11 17.8-rev.SK9 (a83df47)
+
+This file marks the modifications as required by the GNU GPL v3, section 5a. Every commit after `a83df47` is ours; dates are the dates of the change. Diagnostic patches used while developing (HitchLog, PerfProbe, FrameSampler, SpawnTiming) are not part of this release.
+
+| Date | Commit | Change |
+|---|---|---|
+| 2026-11-06 | `ff53115` | Kroniki: WorldConverter memory fix + N1 point light world cache |
+| 2026-11-08 | `9d12b8e` | MT1: bone matrices computed once per world render and shared by all passes (per-SkeletalVobInfo cache, epoch scoped to OnStartWorldRendering) (Codex approve) |
+| 2026-11-08 | `021879e` | TextureUpload: write texture mips with one UpdateSubresource instead of a staging texture per mip ([TextureUpload] Direct=1, 0 = original; BC mips the original leaves unwritten stay unwritten) (Codex rounds 1-2, approved) |
+| 2026-11-08 | `453166b` | OcclusionFix: occlusion-hidden vobs still cast the sun shadow (own per-visual shadow instance range), pop-in fixes BoxMargin/HideAfter/RevealSubtree/CameraCutDistance with stale-result discard; UserSettings.ini [OcclusionFix], each 0/1 = original (Codex rounds 1-4, approved) |
+| 2026-11-08 | `28b46a6` | OcclusionFix: refresh only in-frustum nodes (off-screen subtrees marked hidden, not descended; were queried whole-tree for HideAfter frames = 7-24 ms mesh spikes in pairs), off-screen nodes hide on first result, no traversal below hidden pending nodes, frustum entry discards off-screen results (Codex rounds 1-3, approved) |
+| 2026-11-10 | `5b343a5` | AniTextureCache: renderer-side memo of the zCTexture::GetAniTexture chain walk per (base texture, 3 channel step counts), dropped by hooks on Load (only when it called LoadSingle), AddAniTex, CreateTextureTile, ~zCTexture; [AniTextureCache] Enabled=1 (0 = engine call, no hooks), Verify, Stats (Codex rounds 1-2, approved) |
+| 2026-11-11 | `44720fe` | SunShadowModels: statistics of skeletal models in the sun shadow pass ([SunShadowModels] Stats=1) and optional SkipIndoor=1 (models with IsIndoorVob left out of the sun shadow map); both 0 = original loop (Codex approved) |
+| 2026-11-11 | `644d3c6` | SunShadowModels: SkipIndoor modes (2 = only indoor non-NPC models left out of the sun shadow map, 1 = all indoor models, 0 = original); skipped models keep the engine-side upkeep via GothicAPI::UpdateSkeletalMeshVobState (Codex rounds 2-3, approved) |
+| 2026-11-11 | `10a470d` | SunShadowModels NearList: the sun shadow pass walks only models that can be in range (BSP-placed models near the cached centre + all non-BSP models) instead of the whole skeletal list; lists rebuilt on SkeletalVobListVersion change or 15 m centre move; NearList=0 = original (Codex approved) |
+| 2026-11-15 | `853a93d` | SunShadowView: AllAround (outdoor vobs outside the view whose sun shadow can reach it are drawn into the sun shadow map: BSP walk with node boxes stretched along the rendered shadow direction vs the camera frustum, via the ShadowRangeInstances ranges; shadow-only morph meshes animated) and TexelSnap (sun shadow map centre and view translation on the texel grid); [SunShadowView] AllAround/ShadowLength/TexelSnap/Stats, 0 = original (Codex rounds 1-3, approved) |
+| 2026-11-15 | `8fdc865` | SunShadowCache: static part of the sun shadow map (world mesh + BSP static vobs without wind/morph) cached in a second depth texture, rebuilt on view change (RecenterDistance), static-set change (version + watch list) or reset; per frame only moving casters (range B) + models drawn over the copied depth; rain keeps static ranges; FL<11 off; [SunShadowCache] Enabled/RecenterDistance/WindVobsInCache/Stats, 0 = original (Codex rounds 1-4, approved) |
+| 2026-11-15 | `ffafb9f` | SunShadowCache cross-fade: on a quantized sun direction step the previous static cache + its camera are kept, the moving casters are redrawn into a previous map while fading and the deferred sun light blends both maps (smoothstep) over FadeMs; one direction change at a time (world changes still refresh with the held direction); watch list committed only for built sets; [SunShadowCache] FadeMs=500, 0 = switch at once (Codex rounds 1-3, approved) |
+| 2026-12-20 | `f531781` | Memory A: free the CPU vertex copies of the world and static meshes after the GPU upload |
+| 2026-12-20 | `4ae0e7f` | Memory B: per-vob constant buffer created on first bind (most static vobs are drawn instanced) |
+| 2026-12-20 | `9a12aad` | Memory D: no GPU buffers for the never drawn FullMesh |
+| 2026-12-20 | `39dad11` | Memory A: guard in TraceVisualInfo (editor picking, after Codex review) |
+| 2026-12-22 | `d7b1115` | Sun shadow options in the advanced menu (Ctrl+F11, 'Sun Shadows' bar), applied at once and saved to UserSettings.ini; release defaults: AllAround=1, TexelSnap=1, SunShadowCache Enabled=1, SkipIndoor=2, NearList=1 |
+| 2026-12-22 | `0ed68bc` | Sun Shadows menu: SkipIndoor enum with explicit values; a running cross-fade keeps its own duration when FadeMs changes; version label 17.8-rev'SK9-RB1 |
+
+The Union plugins in `union_plugins/` and the documents `README.md`, `CHANGES.md`, `THIRD_PARTY_NOTICES.md` were added in the commit after this list (2026-12-22); the original README is now `docs/README_upstream.md`.
