@@ -31,6 +31,20 @@ Redistributable v14 for **x86** (the renderer DLLs use `MSVCP140.dll`/`VCRUNTIME
 compiler; an old runtime can fail with "Access Denied (0x45a)"), a GPU with Direct3D 11. The Union plugins need no
 runtime (static CRT).
 
+### Playing above 60 FPS
+
+Set `FPS_Limit = 0` in `system\SystemPack.ini` and limit the frame rate with the renderer instead
+(F11 → "Framerate Limit", or `FpsLimit` in `system\GD3D11\UserSettings.ini`), or with your GPU driver.
+
+Why: the SystemPack frame limiter (zUnionUtils.dll) sleeps when a frame is shorter than its limit and then writes the
+nominal frame time (e.g. 4 ms at a limit of 250) into the game clock, although 5–6 ms really passed. Everything that
+uses the frame time in that frame runs too slowly: dialogue windows stay on screen after the line has ended, and
+animations, NPC movement and AI, the time of day and particles slow down, while sound, triggers and object timers keep
+real time. Measured at 240 FPS: 12–20 % of the game time lost; the window of a 5.1 s line was still counting down
+after 5.6 s. With `FPS_Limit = 0` it closes with the line (planned 5089 ms, closed after 5092 ms). The renderer limiter
+uses its own clock and never touches the game clock. The Chronicles of Myrtana sets `FPS_Limit = 61` on the first
+start; at about 60 FPS the effect is small (2–4 %).
+
 ## Changes compared to SK9
 
 ### Memory (always on)
