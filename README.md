@@ -96,8 +96,28 @@ Installed with the `system` folder:
   (`ShowMemoryWarning=1`). Off by default: crash reports (`CrashReports=0`), the always-on memory numbers
   (`ShowMemoryMeter=0`) and the memory log file (`MemoryLogMs=0`).
 
-Optional (copy by hand, see `Optional Plugins\README_EN.txt`): UnionSoundCacheFix, UnionWaynetFix, UnionWayBoxFix,
-UnionSpawnSpread, UnionRayTurboPrebuild, UnionFloorFix, UnionAniTexFix, UnionFilePrefetch, UnionHighFpsFix.
+### Optional plugins (not installed by default)
+
+They are in the `Optional Plugins` folder of the release zip. Unlike the renderer, they change how the engine itself
+works (memory, NPC insertion, physics), were tested by fewer players, and some only help in certain setups, so each
+one is your choice.
+
+Install: copy `Optional Plugins\Autorun\<Name>.dll` to `<game>\system\Autorun\` and `<Name>.ini` to `<game>\system\`.
+If `system\Autorun` does not exist, create it (installing the `system` folder of this release already does).
+Remove: delete the `.dll`. Every plugin checks the exact Gothic2.exe (2.6 fix) and the code it changes, and stays
+inactive if something differs. More details: `Optional Plugins\README_EN.txt` (Polish: `README_PL.txt`).
+
+| Plugin | What it does | Why optional |
+|---|---|---|
+| UnionSoundCacheFix | The engine stopped freeing sounds (430-513 MB after 3 h instead of the 38 MB limit); frees old, unused ones above 160 MB. | Changes the engine's memory handling; helps mainly in long sessions. |
+| UnionWaynetFix | Faster nearest-waypoint search, same result; up to +10 FPS in towns. | Replaces an engine function. |
+| UnionWayBoxFix | Removes the small hitch every second when the game looks for NPCs to bring in near the player. | Replaces an engine function. |
+| UnionSpawnSpread | NPCs that come into range together are inserted one per frame, not all in one 13-30 ms frame. | NPCs appear a few tens of milliseconds later. |
+| UnionRayTurboPrebuild | Opening the inventory no longer deletes the world's ray trees (about 20 s of 60 ms hitches afterwards). | Optional prebuild while loading uses up to 150 MB more (off by default). |
+| UnionFloorFix | Bit-identical fast rounding for particles, animated textures and flickering lights (about 0.2 ms per frame). | Small gain. |
+| UnionAniTexFix | Remembers texture variant lookups (heads, bodies). | This renderer already does it (`[AniTextureCache]`); only for DX7 or other renderers. |
+| UnionFilePrefetch | Reads the game archives once in the background at start, so Windows keeps them in its file cache: fewer hitches on first sight. | Reads about 2.6 GB from disk at every start; needs free RAM. |
+| UnionHighFpsFix | Fixes for more than 60 FPS: deep water damping, slope slides, start speed of jumps and falls, 60 FPS cap in cutscenes. | Only needed above 60 FPS; tested by a few players so far. |
 
 All plugins write no log or report files by default (`Log=0`, UnionCrashInfo `CrashReports=0`). Sources: [`union_plugins/`](union_plugins).
 
