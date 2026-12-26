@@ -403,10 +403,11 @@ bool dialog_running() {
 }
 
 bool cutscene_running() {
-  bool camera = *reinterpret_cast<const volatile int*>(kCsCameraPlaying) != 0;
+  const bool engine_camera = *reinterpret_cast<const volatile int*>(kCsCameraPlaying) != 0;
+  bool mod_camera = false;
   for (auto v : mod_vars)
-    if (!camera && v && symbol_int(v)) camera = true;
-  return camera && (cap_in_dialogs || !dialog_running());
+    if (!mod_camera && v && symbol_int(v)) mod_camera = true;
+  return highfps::cutscene_cap(engine_camera, mod_camera, dialog_running(), cap_in_dialogs);
 }
 
 // Wait until the frame has lasted 1000/cutscene_fps ms: high-resolution timer for the bulk, spin the rest.

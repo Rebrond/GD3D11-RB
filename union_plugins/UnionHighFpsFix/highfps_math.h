@@ -21,6 +21,13 @@ inline double cap_wait_ms(double elapsed_ms, int limit_fps) {
   return wait > 0 ? wait : 0.0;
 }
 
+// Whether to cap now. Gothic II plays cutscene cameras in ordinary dialogues too, so during a dialogue
+// the engine camera alone does not count (unless cap_in_dialogs); the mod's own cutscene variables
+// (Kroniki ISINCAMERA, Q306_FUNERAL_HACKCAMERASYSTEM) mark a real cutscene, also one with a dialogue.
+inline bool cutscene_cap(bool engine_camera, bool mod_camera, bool dialog, bool cap_in_dialogs) {
+  return mod_camera || (engine_camera && (cap_in_dialogs || !dialog));
+}
+
 // zCModel keeps the root-motion velocity of its last 8 frames and zCModel::GetVelocityRing returns
 // their plain mean. That is 133 ms at 60 fps but only 32 ms at 250 fps, so jumps, falls and slides
 // start with an almost instantaneous velocity (e.g. the upward peak of a jump-up). This history

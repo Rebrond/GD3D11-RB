@@ -38,6 +38,14 @@ int main() {
   check(highfps::cap_wait_ms(20.0, 60) == 0.0, "cap: slow frame does not wait");
   check(highfps::cap_wait_ms(4.0, 0) == 0.0, "cap: limit 0 = off");
   check(highfps::cap_wait_ms(-1.0, 60) == 0.0 && highfps::cap_wait_ms(NAN, 60) == 0.0, "cap: bad elapsed does not wait");
+  using highfps::cutscene_cap;  // (engine camera, mod camera, dialog, cap in dialogs)
+  check(cutscene_cap(true, false, false, false), "cap: engine cutscene camera outside a dialogue");
+  check(!cutscene_cap(true, false, true, false), "cap: ordinary dialogue camera stays uncapped");
+  check(cutscene_cap(true, false, true, true), "cap: CutsceneFpsLimitInDialogs=1 caps dialogues");
+  check(cutscene_cap(false, true, true, false), "cap: mod cutscene (ISINCAMERA) with a dialogue is capped");
+  check(cutscene_cap(true, true, true, false), "cap: mod cutscene + engine camera in a dialogue is capped");
+  check(cutscene_cap(false, true, false, false), "cap: mod cutscene alone is capped");
+  check(!cutscene_cap(false, false, true, true) && !cutscene_cap(false, false, false, false), "cap: no camera, no cap");
   // --- velocity window ---
   using highfps::VelocityHistory;
   const float window = 8 * 1000.0f / 60.0f;
