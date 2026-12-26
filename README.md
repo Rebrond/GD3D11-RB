@@ -95,6 +95,9 @@ Installed with the `system` folder:
   close to running out of memory, an orange warning appears in the top-right corner so you can save in time
   (`ShowMemoryWarning=1`). Off by default: crash reports (`CrashReports=0`), the always-on memory numbers
   (`ShowMemoryMeter=0`) and the memory log file (`MemoryLogMs=0`).
+  **Linux / Steam Deck (Proton):** the memory warning is not reliable there (it can show right after the start), so
+  set `ShowMemoryWarning=0` in `System\UnionCrashInfo.ini`, or do not install UnionCrashInfo at all
+  (delete `UnionCrashInfo.dll` and `UnionCrashInfoHelper.exe` from `System\Autorun\`). The game does not need it.
 
 ### Optional plugins (not installed by default)
 
