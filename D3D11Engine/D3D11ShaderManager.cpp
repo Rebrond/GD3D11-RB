@@ -302,6 +302,7 @@ XRESULT D3D11ShaderManager::Init() {
     Shaders.back().cBufferSizes.push_back( sizeof( AtmosphereConstantBuffer ) );
     Shaders.back().cBufferSizes.push_back( sizeof( MaterialInfo::Buffer ) );
     Shaders.back().cBufferSizes.push_back( sizeof( PerObjectState ) );
+    Shaders.push_back( ShaderInfo( "PS_DitherDepth", "PS_DitherDepth.hlsl", "p" ) );  // NpcFade, only b6 (bound by the engine)
 
 
     m.Name = "NORMALMAPPING";

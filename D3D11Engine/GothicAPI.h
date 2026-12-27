@@ -281,6 +281,9 @@ public:
 
     /** Draws a skeletal mesh-vob */
     void DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState = true );
+    /** MobInstancing: engine upkeep of DrawSkeletalMeshVob + instance packets instead of draws.
+        Returns false (and does nothing) when the mob must take the original path. */
+    bool CollectMobInstances( SkeletalVobInfo* vi, std::vector<struct MobPacket>& out );
     void DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance, bool updateState = true );
 
     /** The engine-side part of DrawSkeletalMeshVob without drawing anything (SunShadowModels):

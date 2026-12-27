@@ -1,4 +1,16 @@
 #include "D3D11GraphicsEngine.h"
+#include "MobInstancing.h"
+#include "NpcFade.h"
+#include "PerfBudget.h"
+
+// EdgeFade vobs: distance constant buffer value (x = draw distance, y = 1 dither dissolve on, z = band in cm)
+// w = draw distance for indoor instances (marked with instance colour alpha 0), 0 = none
+static float4 VobDistanceCB( float drawDistance, float indoorDistance = 0.0f ) {
+    const NpcFade::Settings& set = NpcFade::Get();
+    return float4( drawDistance, set.vobFade ? 1.0f : 0.0f, static_cast<float>(set.vobBandCm), set.vobFade ? indoorDistance : 0.0f );
+}
+
+#include "zCModel.h"
 #include "SunShadowModels.h"
 #include "SunShadowView.h"
 #include "SunShadowCache.h"
@@ -648,6 +660,13 @@ XRESULT D3D11GraphicsEngine::Init() {
     OutdoorSmallVobsConstantBuffer.reset( outdoorSmallVobsConstantBuffer );
     OutdoorVobsConstantBuffer.reset(outdoorVobsConstantBuffer);
 
+    // NpcFade dither buffer (b6), starts at 0 = no dither
+    D3D11ConstantBuffer* ditherFadeConstantBuffer;
+    CreateConstantBuffer( &ditherFadeConstantBuffer, nullptr, sizeof( float4 ) );
+    DitherFadeConstantBuffer.reset( ditherFadeConstantBuffer );
+    DitherFadeConstantBuffer->UpdateBuffer( &float4( 0, 0, 0, 0 ) );
+    DitherCut = 0.0f;
+
     // Init inf-buffer now
     InfiniteRangeConstantBuffer->UpdateBuffer( &float4( FLT_MAX, 0, 0, 0 ) );
     SetDebugName( InfiniteRangeConstantBuffer->Get().Get(), "InfiniteRangeConstantBuffer" );
@@ -1045,6 +1064,7 @@ XRESULT D3D11GraphicsEngine::OnResize( INT2 newSize ) {
 
 /** Called when the game wants to render a new frame */
 XRESULT D3D11GraphicsEngine::OnBeginFrame() {
+    PerfBudget::TextureFrameReset();  // once per presented frame (budgets + load monitor)
     Engine::GAPI->GetRendererState().RendererInfo.Timing.StartTotal();
 
 #ifdef BUILD_SPACER_NET
@@ -1954,7 +1974,7 @@ XRESULT D3D11GraphicsEngine::DrawVertexBufferFF( D3D11VertexBuffer* vb,
 
 /** Sets up texture with normalmap and fxmap for rendering */
 bool D3D11GraphicsEngine::BindTextureNRFX( zCTexture* tex, bool bindShader ) {
-    if ( tex->CacheIn( 0.6f ) == zRES_CACHED_IN )
+    if ( tex->CacheIn( 0.6f, true ) == zRES_CACHED_IN )  // PerfBudget: callers skip the draw when it returns false
         tex->Bind( 0 );
     else
         return false;
@@ -2102,9 +2122,15 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh( SkeletalVobInfo* vi,
             ActivePS = PS_LinDepth;
             ActivePS->Apply();
         } else if ( RenderingStage == DES_SHADOWMAP ) {
-            // Unbind PixelShader in this case
-            Context->PSSetShader( nullptr, nullptr, 0 );
-            ActivePS = nullptr;
+            if ( DitherCut > 0.0f ) {
+                // NpcFade: a fading NPC needs a pixel shader for the dither discard
+                ActivePS = ShaderManager->GetPShader( "PS_DitherDepth" );
+                if ( ActivePS ) ActivePS->Apply();
+            } else {
+                // Unbind PixelShader in this case
+                Context->PSSetShader( nullptr, nullptr, 0 );
+                ActivePS = nullptr;
+            }
         } else {
             // It is only to indicate that we want pixel shader(to populate gbuffer)
             // the actual shader will be activated before drawing
@@ -2196,9 +2222,15 @@ XRESULT D3D11GraphicsEngine::DrawSkeletalMesh_Layered( SkeletalVobInfo* vi,
             ActivePS = PS_LinDepth;
             ActivePS->Apply();
         } else if ( RenderingStage == DES_SHADOWMAP ) {
-            // Unbind PixelShader in this case
-            Context->PSSetShader( nullptr, nullptr, 0 );
-            ActivePS = nullptr;
+            if ( DitherCut > 0.0f ) {
+                // NpcFade: a fading NPC needs a pixel shader for the dither discard
+                ActivePS = ShaderManager->GetPShader( "PS_DitherDepth" );
+                if ( ActivePS ) ActivePS->Apply();
+            } else {
+                // Unbind PixelShader in this case
+                Context->PSSetShader( nullptr, nullptr, 0 );
+                ActivePS = nullptr;
+            }
         } else {
             // It is only to indicate that we want pixel shader(to populate gbuffer)
             // the actual shader will be activated before drawing
@@ -2549,11 +2581,9 @@ XRESULT D3D11GraphicsEngine::OnStartWorldRendering() {
     // Update view distances
     InfiniteRangeConstantBuffer->UpdateBuffer( float4( FLT_MAX, 0, 0, 0 ).toPtr() );
     OutdoorSmallVobsConstantBuffer->UpdateBuffer(
-        float4( Engine::GAPI->GetRendererState().RendererSettings.OutdoorSmallVobDrawRadius,
-            0, 0, 0 ).toPtr() );
-    OutdoorVobsConstantBuffer->UpdateBuffer( float4(
-        Engine::GAPI->GetRendererState().RendererSettings.OutdoorVobDrawRadius,
-        0, 0, 0 ).toPtr() );
+        VobDistanceCB( Engine::GAPI->GetRendererState().RendererSettings.OutdoorSmallVobDrawRadius ).toPtr() );
+    OutdoorVobsConstantBuffer->UpdateBuffer(
+        VobDistanceCB( Engine::GAPI->GetRendererState().RendererSettings.OutdoorVobDrawRadius ).toPtr() );
 
     // Update editor
     if ( UIView ) {
@@ -4518,6 +4548,107 @@ void D3D11GraphicsEngine::ApplyWindProps( VS_ExConstantBuffer_Wind& windBuff ) {
     windBuff.globalTime = WindGlobalTime;
 }
 
+// MobInstancing scratch lists (reused every frame, released on world change by ReleaseMobInstancing)
+static std::vector<MobPacket> mobPackets;
+static std::vector<SkeletalVobInfo*> mobFallback, mobCollected;
+
+/** MobInstancing: frees the per-world high-water memory (scratch lists and the instance buffer) on world teardown */
+void D3D11GraphicsEngine::ReleaseMobInstancing() {
+    std::vector<MobPacket>().swap( mobPackets );
+    std::vector<SkeletalVobInfo*>().swap( mobFallback );
+    std::vector<SkeletalVobInfo*>().swap( mobCollected );
+    MobInstancingBuffer.reset();
+}
+
+/** MobInstancing: one DrawIndexedInstanced per (texture, mesh) for the collected rigid mobs.
+    Called right after the static-vob loop, so the static vob shaders/constant buffers are still bound. */
+bool D3D11GraphicsEngine::DrawMobPackets( std::vector<MobPacket>& packets ) {
+    if ( packets.empty() ) return true;
+    std::sort( packets.begin(), packets.end(), []( const MobPacket& a, const MobPacket& b ) {
+        if ( a.texture != b.texture ) return a.texture < b.texture;
+        return a.mesh < b.mesh;
+    } );
+    const size_t n = packets.size();
+    const UINT bytes = static_cast<UINT>(sizeof( VobInstanceInfo ) * n);
+    if ( !MobInstancingBuffer || !MobInstancingBuffer->GetVertexBuffer() || MobInstancingBuffer->GetSizeInBytes() < bytes ) {
+        MobInstancingBuffer = std::make_unique<D3D11VertexBuffer>();
+        MobInstancingBuffer->Init( nullptr, bytes + 256 * sizeof( VobInstanceInfo ),
+            D3D11VertexBuffer::B_VERTEXBUFFER, D3D11VertexBuffer::U_DYNAMIC, D3D11VertexBuffer::CA_WRITE );
+        if ( !MobInstancingBuffer->GetVertexBuffer() ) {  // Init reports success even when CreateBuffer failed
+            MobInstancingBuffer.reset();
+            return false;
+        }
+    }
+    byte* data = nullptr;
+    UINT size = 0;
+    if ( XR_SUCCESS != MobInstancingBuffer->Map( D3D11VertexBuffer::M_WRITE_DISCARD, reinterpret_cast<void**>(&data), &size ) || !data )
+        return false;
+    for ( size_t i = 0; i < n; i++ )
+        memcpy( data + i * sizeof( VobInstanceInfo ), &packets[i].instance, sizeof( VobInstanceInfo ) );
+    MobInstancingBuffer->Unmap();
+
+    // EdgeFade: mobs are collected up to OutdoorVobDrawRadius; give them that draw distance (b3) instead of the
+    // last static visual's value left bound by the vob loop
+    if ( !MobDistanceConstantBuffer ) {
+        D3D11ConstantBuffer* cb = nullptr;
+        CreateConstantBuffer( &cb, nullptr, sizeof( float4 ) );
+        MobDistanceConstantBuffer.reset( cb );
+    }
+    if ( MobDistanceConstantBuffer ) {
+        // mob leaves are admitted only within OutdoorSmallVobDrawRadius, the mobs themselves within OutdoorVobDrawRadius
+        const auto& rs = Engine::GAPI->GetRendererState().RendererSettings;
+        const float mobCut = rs.OutdoorSmallVobDrawRadius < rs.OutdoorVobDrawRadius ? rs.OutdoorSmallVobDrawRadius : rs.OutdoorVobDrawRadius;
+        MobDistanceConstantBuffer->UpdateBuffer( VobDistanceCB( mobCut ).toPtr() );
+        MobDistanceConstantBuffer->BindToPixelShader( 3 );
+    }
+
+    SetActiveVertexShader( "VS_ExInstancedObj" );
+    SetupVS_ExMeshDrawCall();
+    SetupVS_ExConstantBuffer();
+    if ( ActiveVS ) ActiveVS->GetConstantBuffer()[1]->BindToVertexShader( 1 );
+    GetContext()->IASetPrimitiveTopology( D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST );
+
+    size_t i = 0;
+    while ( i < n ) {
+        zCTexture* tx = packets[i].texture;
+        size_t j = i;
+        while ( j < n && packets[j].texture == tx ) ++j;
+        if ( BindTextureNRFX( tx, true ) ) {
+            // EdgeFade: the alpha-test variant carries the distance dissolve (static vobs force it too);
+            // for opaque textures it changes nothing else
+            if ( NpcFade::Get().vobFade ) BindShaderForTexture( tx, true, 0 );
+            size_t k = i;
+            while ( k < j ) {
+                MeshInfo* m = packets[k].mesh;
+                size_t e = k;
+                while ( e < j && packets[e].mesh == m ) ++e;
+                DrawInstanced( m->MeshVertexBuffer, m->MeshIndexBuffer, m->Indices.size(), MobInstancingBuffer.get(),
+                    sizeof( VobInstanceInfo ), static_cast<unsigned int>(e - k), sizeof( ExVertexStruct ),
+                    static_cast<unsigned int>(k) );
+                Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs--;  // counted once per mob in collection
+                k = e;
+            }
+        }
+        i = j;
+    }
+    return true;
+}
+
+void D3D11GraphicsEngine::SetDitherCut( float cut ) {
+    if ( !DitherFadeConstantBuffer ) return;
+    cut = cut < 0.0f ? 0.0f : (cut > 1.0f ? 1.0f : cut);
+    if ( cut != DitherCut ) {
+        DitherCut = cut;
+        DitherFadeConstantBuffer->UpdateBuffer( &float4( cut, 0, 0, 0 ) );
+    }
+    DitherFadeConstantBuffer->BindToPixelShader( 6 );
+    // back to no dither in the sun shadow pass: the depth-only pass runs without a pixel shader again
+    if ( cut == 0.0f && RenderingStage == DES_SHADOWMAP && ActivePS && ActivePS == ShaderManager->GetPShader( "PS_DitherDepth" ) ) {
+        Context->PSSetShader( nullptr, nullptr, 0 );
+        ActivePS = nullptr;
+    }
+}
+
 /** Draws the static vobs instanced */
 XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
     START_TIMING();
@@ -4674,15 +4805,17 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
             if ( staticMeshVisual.second->MeshSize <
                 Engine::GAPI->GetRendererState().RendererSettings.SmallVobSize ) {
                 OutdoorSmallVobsConstantBuffer->UpdateBuffer(
-                    float4( Engine::GAPI->GetRendererState().RendererSettings.OutdoorSmallVobDrawRadius -
+                    VobDistanceCB( Engine::GAPI->GetRendererState().RendererSettings.OutdoorSmallVobDrawRadius -
                         staticMeshVisual.second->MeshSize,
-                        0, 0, 0 ).toPtr() );
+                        std::max( 1.0f, Engine::GAPI->GetRendererState().RendererSettings.IndoorVobDrawRadius -
+                            staticMeshVisual.second->MeshSize ) ).toPtr() );
                 OutdoorSmallVobsConstantBuffer->BindToPixelShader( 3 );
             } else {
                 OutdoorVobsConstantBuffer->UpdateBuffer(
-                    float4( Engine::GAPI->GetRendererState().RendererSettings.OutdoorVobDrawRadius -
+                    VobDistanceCB( Engine::GAPI->GetRendererState().RendererSettings.OutdoorVobDrawRadius -
                         staticMeshVisual.second->MeshSize,
-                        0, 0, 0 ).toPtr() );
+                        std::max( 1.0f, Engine::GAPI->GetRendererState().RendererSettings.IndoorVobDrawRadius -
+                            staticMeshVisual.second->MeshSize ) ).toPtr() );
                 OutdoorVobsConstantBuffer->BindToPixelShader( 3 );
             }
 
@@ -4756,7 +4889,9 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
 #endif
                     } else {
                         // Bind texture
-                        if ( tx->CacheIn( 0.6f ) == zRES_CACHED_IN ) {
+                        const zTResourceCacheState txState = tx->CacheIn( 0.6f, true );
+                        if ( txState != zRES_CACHED_IN && PerfBudget::Get().textures ) continue;  // PerfBudget: drawn once loaded
+                        if ( txState == zRES_CACHED_IN ) {
                             MyDirectDrawSurface7* surface = tx->GetSurface();
                             ID3D11ShaderResourceView* srv[3];
                             MaterialInfo* info = itt.first.Info;
@@ -4813,10 +4948,37 @@ XRESULT D3D11GraphicsEngine::DrawVOBsInstanced() {
 
     // Draw mobs
     if ( Engine::GAPI->GetRendererState().RendererSettings.DrawMobs ) {
+
+        // MobInstancing: rigid mobs through the instancing path, the rest the original way
+        const bool instancing = MobInstancing::Enabled() && RenderingStage == DES_MAIN;
+
         // Mobs use zengine functions for binding textures so let's reset zengine texture state
+        // (before the instanced packets too: BindTextureNRFX goes through zCTexture::Bind)
         Engine::GAPI->ResetRenderStates();
 
-        for ( SkeletalVobInfo* mob : mobs ) {
+        if ( instancing ) {
+            mobPackets.clear();
+            mobFallback.clear();
+            mobCollected.clear();
+            for ( SkeletalVobInfo* mob : mobs ) {
+                if ( Engine::GAPI->CollectMobInstances( mob, mobPackets ) ) mobCollected.push_back( mob );
+                else mobFallback.push_back( mob );
+            }
+            if ( DrawMobPackets( mobPackets ) ) {
+                for ( SkeletalVobInfo* mob : mobCollected ) mob->VisibleInRenderPass = false;  // Reset this for the next frame
+            } else {
+                // upload failed: draw the collected ones the old way, without repeating their engine upkeep or count
+                Engine::GAPI->ResetRenderStates();
+                for ( SkeletalVobInfo* mob : mobCollected ) {
+                    Engine::GAPI->GetRendererState().RendererInfo.FrameDrawnVobs--;
+                    Engine::GAPI->DrawSkeletalMeshVob( mob, FLT_MAX, false );
+                    mob->VisibleInRenderPass = false;
+                }
+            }
+            Engine::GAPI->ResetRenderStates();
+        }
+
+        for ( SkeletalVobInfo* mob : (instancing ? mobFallback : mobs) ) {
             Engine::GAPI->DrawSkeletalMeshVob( mob, FLT_MAX );
             mob->VisibleInRenderPass = false;  // Reset this for the next frame
         }
@@ -5372,17 +5534,49 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             }
         }
 
+        // PerfBudget: at most N cube shadow maps per frame, closest to the player first; the rest wait in the queue
+        const bool shadowBudget = PerfBudget::Get().shadows;
+        int budgetLeft = shadowBudget ? PerfBudget::ShadowCubemapsThisFrame() : INT_MAX;
+        // keep one slot for the queue whenever it has entries, so deferred lights always progress (budget >= 2)
+        const int importantCap = (shadowBudget && !FrameShadowUpdateLights.empty()) ? budgetLeft - 1 : budgetLeft;
+        if ( shadowBudget && static_cast<int>(importantUpdates.size()) > importantCap ) {
+            // never-rendered lights first (they are not shown until rendered), then the closest
+            std::vector<std::pair<std::pair<int, float>, VobLightInfo*>> order;
+            order.reserve( importantUpdates.size() );
+            for ( VobLightInfo* l : importantUpdates ) {
+                float d;
+                XMStoreFloat( &d, XMVector3LengthSq( l->Vob->GetPositionWorldXM() - vPlayerPosition ) );
+                const int neverDrawn = static_cast<D3D11PointLight*>(l->LightShadowBuffers)->NotYetDrawn() ? 0 : 1;
+                order.push_back( { { neverDrawn, d }, l } );
+            }
+            std::stable_sort( order.begin(), order.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+            const int cap = budgetLeft > 1 ? budgetLeft - 1 : budgetLeft;  // deferred entries go to the queue: reserve its slot
+            importantUpdates.clear();
+            for ( size_t i = 0; i < order.size() && static_cast<int>(i) < cap; i++ ) importantUpdates.emplace_back( order[i].second );
+            // deferred: appended in order (never-drawn/closest first); lights already queued keep their place (FIFO)
+            for ( size_t i = static_cast<size_t>(cap); i < order.size(); i++ ) {
+                VobLightInfo* l = order[i].second;
+                if ( std::find( FrameShadowUpdateLights.begin(), FrameShadowUpdateLights.end(), l ) == FrameShadowUpdateLights.end() )
+                    FrameShadowUpdateLights.emplace_back( l );
+            }
+        }
+        // lights rendered now leave the queue
+        if ( shadowBudget )
+            for ( VobLightInfo* l : importantUpdates ) FrameShadowUpdateLights.remove( l );
+
         // Render the closest light
         for ( auto const& importantUpdate : importantUpdates ) {
             static_cast<D3D11PointLight*>(importantUpdate->LightShadowBuffers)->RenderCubemap( importantUpdate->UpdateShadows );
             importantUpdate->UpdateShadows = false;
+            --budgetLeft;
         }
 
         // Update only a fraction of lights, but at least some
         int n = std::max(
             (UINT)NUM_MIN_FRAME_SHADOW_UPDATES,
             (UINT)(FrameShadowUpdateLights.size() / NUM_FRAME_SHADOW_UPDATES) );
-        while ( !FrameShadowUpdateLights.empty() ) {
+        if ( shadowBudget ) n = std::min( n, budgetLeft );
+        while ( n > 0 && !FrameShadowUpdateLights.empty() ) {
             D3D11PointLight* l = static_cast<D3D11PointLight*>(FrameShadowUpdateLights.front()->LightShadowBuffers);
 
             // Check if we have to force this light to update itself (NPCs moving around, for example)
@@ -5823,6 +6017,12 @@ XRESULT D3D11GraphicsEngine::DrawLighting( std::vector<VobLightInfo*>& lights ) 
             1 );  // Bind this instead of the usual per-instance buffer
 
         if ( Engine::GAPI->GetRendererState().RendererSettings.EnablePointlightShadows > 0 ) {
+            // PerfBudget: a light whose shadow map was deferred and never rendered waits (it would sample another
+            // light's shadow map)
+            if ( PerfBudget::Get().shadows && light->LightShadowBuffers &&
+                static_cast<D3D11PointLight*>(light->LightShadowBuffers)->IsInited() &&
+                static_cast<D3D11PointLight*>(light->LightShadowBuffers)->NotYetDrawn() )
+                continue;
             // Bind shadowmap, if possible
             if ( light->LightShadowBuffers )
                 static_cast<D3D11PointLight*>(light->LightShadowBuffers)->OnRenderLight();

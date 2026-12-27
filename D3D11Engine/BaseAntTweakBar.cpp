@@ -6,6 +6,9 @@
 #include "SunShadowView.h"
 #include "SunShadowCache.h"
 #include "SunShadowModels.h"
+#include "MobInstancing.h"
+#include "NpcFade.h"
+#include "PerfBudget.h"
 
 namespace {
 // Sun shadow menu: every change applies at once (the cached static shadow part is rebuilt) and is
@@ -55,6 +58,79 @@ void TW_CALL SetSkipIndoor( const void* v, void* ) {
     SunShadowMenuSave( "SunShadowModels", "SkipIndoor", SunShadowModels::Get().skipIndoor );
 }
 void TW_CALL GetSkipIndoor( void* v, void* ) { *static_cast<int*>( v ) = SunShadowModels::Get().skipIndoor; }
+
+// Performance bar: mob instancing and NPC fade, applied at once and saved to UserSettings.ini
+void TW_CALL SetMobInstancing( const void* v, void* ) {
+    MobInstancing::Enabled() = *static_cast<const bool*>( v );
+    SunShadowMenuSave( "MobInstancing", "Enabled", MobInstancing::Enabled() ? 1 : 0 );
+}
+void TW_CALL GetMobInstancing( void* v, void* ) { *static_cast<bool*>( v ) = MobInstancing::Enabled(); }
+void TW_CALL SetNpcFade( const void* v, void* ) {
+    NpcFade::Mutable().enabled = *static_cast<const bool*>( v );
+    NpcFade::Save( "Enabled", NpcFade::Get().enabled ? 1 : 0 );
+}
+void TW_CALL GetNpcFade( void* v, void* ) { *static_cast<bool*>( v ) = NpcFade::Get().enabled; }
+void TW_CALL SetNpcFadeMs( const void* v, void* ) {
+    int ms = *static_cast<const int*>( v );
+    NpcFade::Mutable().fadeMs = ms < 0 ? 0 : (ms > 3000 ? 3000 : ms);
+    NpcFade::Save( "FadeMs", NpcFade::Get().fadeMs );
+}
+void TW_CALL GetNpcFadeMs( void* v, void* ) { *static_cast<int*>( v ) = NpcFade::Get().fadeMs; }
+void TW_CALL SetNpcFadeBand( const void* v, void* ) {
+    int cm = *static_cast<const int*>( v );
+    NpcFade::Mutable().fadeBandCm = cm < 0 ? 0 : (cm > 2000 ? 2000 : cm);
+    NpcFade::Save( "FadeBand", NpcFade::Get().fadeBandCm );
+}
+void TW_CALL GetNpcFadeBand( void* v, void* ) { *static_cast<int*>( v ) = NpcFade::Get().fadeBandCm; }
+void TW_CALL SetFxFade( const void* v, void* ) {
+    NpcFade::Mutable().fxFade = *static_cast<const bool*>( v );
+    NpcFade::Save( "Particles", NpcFade::Get().fxFade ? 1 : 0, "EdgeFade" );
+}
+void TW_CALL GetFxFade( void* v, void* ) { *static_cast<bool*>( v ) = NpcFade::Get().fxFade; }
+void TW_CALL SetFxBand( const void* v, void* ) {
+    int cm = *static_cast<const int*>( v );
+    NpcFade::Mutable().fxBandCm = cm < 0 ? 0 : (cm > 5000 ? 5000 : cm);
+    NpcFade::Save( "FxBand", NpcFade::Get().fxBandCm, "EdgeFade" );
+}
+void TW_CALL GetFxBand( void* v, void* ) { *static_cast<int*>( v ) = NpcFade::Get().fxBandCm; }
+void TW_CALL SetVobFade( const void* v, void* ) {
+    NpcFade::Mutable().vobFade = *static_cast<const bool*>( v );
+    NpcFade::Save( "Vobs", NpcFade::Get().vobFade ? 1 : 0, "EdgeFade" );
+}
+void TW_CALL GetVobFade( void* v, void* ) { *static_cast<bool*>( v ) = NpcFade::Get().vobFade; }
+void TW_CALL SetVobBand( const void* v, void* ) {
+    int cm = *static_cast<const int*>( v );
+    NpcFade::Mutable().vobBandCm = cm < 100 ? 100 : (cm > 5000 ? 5000 : cm);
+    NpcFade::Save( "VobBand", NpcFade::Get().vobBandCm, "EdgeFade" );
+}
+void TW_CALL GetVobBand( void* v, void* ) { *static_cast<int*>( v ) = NpcFade::Get().vobBandCm; }
+void TW_CALL SetShadowBudget( const void* v, void* ) {
+    PerfBudget::Mutable().shadows = *static_cast<const bool*>( v );
+    PerfBudget::Save( "Shadows", PerfBudget::Get().shadows ? 1 : 0 );
+}
+void TW_CALL GetShadowBudget( void* v, void* ) { *static_cast<bool*>( v ) = PerfBudget::Get().shadows; }
+void TW_CALL SetShadowCubemaps( const void* v, void* ) {
+    const int n = *static_cast<const int*>( v );
+    PerfBudget::Mutable().shadowCubemaps = n < 2 ? 2 : (n > 16 ? 16 : n);
+    PerfBudget::Save( "ShadowCubemaps", PerfBudget::Get().shadowCubemaps );
+}
+void TW_CALL GetShadowCubemaps( void* v, void* ) { *static_cast<int*>( v ) = PerfBudget::Get().shadowCubemaps; }
+void TW_CALL SetTexBudget( const void* v, void* ) {
+    PerfBudget::Mutable().textures = *static_cast<const bool*>( v );
+    PerfBudget::Save( "Textures", PerfBudget::Get().textures ? 1 : 0 );
+}
+void TW_CALL GetTexBudget( void* v, void* ) { *static_cast<bool*>( v ) = PerfBudget::Get().textures; }
+void TW_CALL SetTexMs( const void* v, void* ) {
+    const int ms = *static_cast<const int*>( v );
+    PerfBudget::Mutable().textureMs = ms < 1 ? 1 : (ms > 50 ? 50 : ms);
+    PerfBudget::Save( "TextureMs", PerfBudget::Get().textureMs );
+}
+void TW_CALL GetTexMs( void* v, void* ) { *static_cast<int*>( v ) = PerfBudget::Get().textureMs; }
+void TW_CALL SetMonitor( const void* v, void* ) {
+    PerfBudget::Mutable().monitor = *static_cast<const bool*>( v );
+    PerfBudget::Save( "Monitor", PerfBudget::Get().monitor ? 1 : 0 );
+}
+void TW_CALL GetMonitor( void* v, void* ) { *static_cast<bool*>( v ) = PerfBudget::Get().monitor; }
 }
 
 #pragma comment(lib, "AntTweakBar.lib")
@@ -186,12 +262,10 @@ XRESULT BaseAntTweakBar::Init() {
     TwAddVarRW( Bar_General, "AtmosphericScattering", TW_TYPE_BOOLCPP, &Engine::GAPI->GetRendererState().RendererSettings.AtmosphericScattering, nullptr );
     TwAddVarRW( Bar_General, "SkeletalVertexNormals", TW_TYPE_BOOLCPP, &Engine::GAPI->GetRendererState().RendererSettings.ShowSkeletalVertexNormals, nullptr );
 
-    TwType t;
-    if ( FeatureLevel10Compatibility ) {
-        t = TwDefineEnumFromString( "ShadowmapSizeEnum", "512, 1024, 2048, 4096, 8192" );
-    } else {
-        t = TwDefineEnumFromString( "ShadowmapSizeEnum", "512, 1024, 2048, 4096, 8192, 16384" );
-    }
+    // Explicit values: TwDefineEnumFromString numbers entries 0..n, which stored 0..5 as the size (clamped to 512).
+    static const TwEnumVal shadowSizes[] = {
+        { 512, "512" }, { 1024, "1024" }, { 2048, "2048" }, { 4096, "4096" }, { 8192, "8192" }, { 16384, "16384" } };
+    TwType t = TwDefineEnum( "ShadowmapSizeEnum", shadowSizes, FeatureLevel10Compatibility ? 5 : 6 );
     TwAddVarRW( Bar_General, "ShadowmapSize", t, &Engine::GAPI->GetRendererState().RendererSettings.ShadowMapSize, nullptr );
     TwAddVarRW( Bar_General, "WorldShadowRangeScale", TW_TYPE_FLOAT, &Engine::GAPI->GetRendererState().RendererSettings.WorldShadowRangeScale, nullptr );
     TwDefine( " General/WorldShadowRangeScale  step=0.01 min=0" );
@@ -394,6 +468,36 @@ XRESULT BaseAntTweakBar::Init() {
     TwType skipIndoorType = TwDefineEnum( "SunShadowSkipIndoorEnum", skipIndoorValues, 3 );
     TwAddVarCB( Bar_SunShadows, "Skip indoor models", skipIndoorType, SetSkipIndoor, GetSkipIndoor, nullptr,
         " help='Models inside buildings left out of the sun shadow (they cannot receive sun). Faster in towns.' " );
+
+    /** --- performance / NPC fade --- */
+    TwBar* barPerf = TwNewBar( "Performance" );
+    TwDefine( " Performance label='Performance' position='1000 540' size='260 300' valueswidth=70 " );
+    TwAddVarCB( barPerf, "Batch mobs (instancing)", TW_TYPE_BOOLCPP, SetMobInstancing, GetMobInstancing, nullptr,
+        " help='Chests, doors, furniture drawn in batches like other objects (faster). Off = original.' " );
+    TwAddVarCB( barPerf, "NPC fade in/out", TW_TYPE_BOOLCPP, SetNpcFade, GetNpcFade, nullptr,
+        " help='NPCs appearing in the distance fade in, NPCs walking out of range fade out (dithered). Off = original.' " );
+    TwAddVarCB( barPerf, "NPC fade-in (ms)", TW_TYPE_INT32, SetNpcFadeMs, GetNpcFadeMs, nullptr,
+        " min=0 max=3000 step=50 help='Fade-in time of an NPC appearing in the distance. 0 = no fade-in.' " );
+    TwAddVarCB( barPerf, "NPC fade-out band (cm)", TW_TYPE_INT32, SetNpcFadeBand, GetNpcFadeBand, nullptr,
+        " min=0 max=2000 step=50 help='NPCs dissolve over this distance before they leave the spawn range. 0 = no fade-out.' " );
+    TwAddVarCB( barPerf, "Light shadow budget", TW_TYPE_BOOLCPP, SetShadowBudget, GetShadowBudget, nullptr,
+        " help='Torch/lamp shadow maps are rendered a few per frame (closest first) instead of all at once: fewer stutters. A new light can appear a few frames later. Off = original.' " );
+    TwAddVarCB( barPerf, "Light shadows per frame", TW_TYPE_INT32, SetShadowCubemaps, GetShadowCubemaps, nullptr,
+        " min=2 max=16 step=1 help='How many light shadow maps may be rendered in one frame.' " );
+    TwAddVarCB( barPerf, "Texture load budget", TW_TYPE_BOOLCPP, SetTexBudget, GetTexBudget, nullptr,
+        " help='Textures of newly visible objects are loaded over several frames instead of all in one frame: fewer stutters. Such objects can appear a few frames later. Off = original.' " );
+    TwAddVarCB( barPerf, "Texture loading per frame (ms)", TW_TYPE_INT32, SetTexMs, GetTexMs, nullptr,
+        " min=1 max=50 step=1 help='Texture loading time allowed per frame before the rest waits for the next frame.' " );
+    TwAddVarCB( barPerf, "Load monitor", TW_TYPE_BOOLCPP, SetMonitor, GetMonitor, nullptr,
+        " help='After an unusually slow frame the light shadow and texture budgets shrink for the next frame, so work does not pile up. Off = fixed budgets.' " );
+    TwAddVarCB( barPerf, "Object fade (experimental)", TW_TYPE_BOOLCPP, SetVobFade, GetVobFade, nullptr,
+        " help='EXPERIMENTAL: objects dissolve evenly (dither) before their draw distance instead of the texture-noise cut. Some objects still pop in. Off (default) = original.' " );
+    TwAddVarCB( barPerf, "Object fade band (cm)", TW_TYPE_INT32, SetVobBand, GetVobBand, nullptr,
+        " min=100 max=5000 step=100 help='Distance over which objects dissolve before their draw distance.' " );
+    TwAddVarCB( barPerf, "Particle fade at range edge", TW_TYPE_BOOLCPP, SetFxFade, GetFxFade, nullptr,
+        " help='Smoke, fire and other particle effects fade out at the end of the effects draw range. Off = original.' " );
+    TwAddVarCB( barPerf, "Particle fade band (cm)", TW_TYPE_INT32, SetFxBand, GetFxBand, nullptr,
+        " min=0 max=5000 step=100 help='Distance over which particle effects fade before the draw range ends.' " );
 
     Bar_ShaderMakros = TwNewBar( "ShaderMakros" );
     TwDefine( " ShaderMakros position='1200 0'" );

@@ -5,6 +5,7 @@
 #include <FFFog.h>
 #include <DS_Defines.h>
 #include <Toolbox.h>
+#include <Dither.h>
 
 cbuffer MI_MaterialInfo : register( b2 )
 {
@@ -51,6 +52,7 @@ struct PS_OUTPUT
 //--------------------------------------------------------------------------------------
 PS_OUTPUT PSMain( PS_INPUT Input )
 {
+	DoDitherFade(Input.vPosition.xy);
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 	
 	// WorldMesh can always do the alphatest

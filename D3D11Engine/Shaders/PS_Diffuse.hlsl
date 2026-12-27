@@ -5,6 +5,7 @@
 #include <FFFog.h>
 #include <DS_Defines.h>
 #include <Toolbox.h>
+#include <Dither.h>
 
 cbuffer MI_MaterialInfo : register( b2 )
 {
@@ -50,11 +51,25 @@ struct PS_INPUT
 //--------------------------------------------------------------------------------------
 DEFERRED_PS_OUTPUT PSMain( PS_INPUT Input ) : SV_TARGET
 {
+	DoDitherFade(Input.vPosition.xy);
 	float4 color = TX_Texture0.Sample(SS_Linear, Input.vTexcoord);
 	
 	// Do alphatest if wanted
 #if ALPHATEST == 1
-	ClipDistanceEffect(length(Input.vViewPosition), DIST_DrawDistance, color.r * 2 - 1, 500.0f);
+	if ( DIST_Pad.x > 0.5f )
+	{
+		// EdgeFade: even dither dissolve over DIST_Pad.y cm before the draw distance
+		// indoor instances (marked by VS_ExInstancedObj in vTexcoord2) are culled at the indoor radius, carried in DIST_Pad.z
+		float drawDist = ( DIST_Pad.z > 0.0f && Input.vTexcoord2.x < -50000.0f ) ? DIST_Pad.z : DIST_DrawDistance;
+		float fade = saturate( (drawDist - length(Input.vViewPosition)) / max(DIST_Pad.y, 1.0f) );
+		uint2 dp = uint2( Input.vPosition.xy ) % 4;
+		if ( (DitherBayer4[dp.y * 4 + dp.x] + 0.5f) / 16.0f >= fade )
+			discard;
+	}
+	else
+	{
+		ClipDistanceEffect(length(Input.vViewPosition), DIST_DrawDistance, color.r * 2 - 1, 500.0f);
+	}
 	
 	// WorldMesh can always do the alphatest
 	DoAlphaTest(color.a);

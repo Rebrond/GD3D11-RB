@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include "PerfBudget.h"
 #include "HookedFunctions.h"
 #include "Engine.h"
 #include "GothicAPI.h"
@@ -149,7 +150,8 @@ public:
         return (zTResourceCacheState)(state & GothicMemoryLocations::zCTexture::Mask_CacheState);
     }
 
-    zTResourceCacheState CacheIn( float priority ) {
+    /** budgeted = PerfBudget texture budget may defer this load to a later frame (caller must skip drawing) */
+    zTResourceCacheState CacheIn( float priority, bool budgeted = false ) {
         zTResourceCacheState cacheState = GetCacheState();
         if ( cacheState == zRES_CACHED_IN ) {
             TouchTimeStamp();
@@ -170,10 +172,20 @@ public:
                 LogInfo() << "CacheIn on Texture: " << name;
             }
 #endif
+            const bool budget = budgeted && PerfBudget::Get().textures && !zCTextureCacheHack::ForceCacheIn &&
+                !Engine::GAPI->IsInSavingLoadingState();
+            if ( budget && (!PerfBudget::TextureLoadAllowed() || PerfBudget::InBackoff( this )) )
+                return zRES_CACHED_OUT;  // PerfBudget: this frame's texture loading time is used up (or a recent load failed)
             Engine::GAPI->SetBoundTexture( 7, this ); // Index 7 is reserved for cacheIn
 
             // Cache the texture, overwrite priority if wanted.
+            const double loadStart = budget ? PerfBudget::NowMs() : 0.0;
             zCResourceManager::GetResourceManager()->CacheIn( this, zCTextureCacheHack::ForceCacheIn ? -1 : priority );
+            if ( budget ) {
+                PerfBudget::TexFrame().spentMs += PerfBudget::NowMs() - loadStart;
+                ++PerfBudget::TexFrame().loads;
+                if ( GetCacheState() != zRES_CACHED_IN ) PerfBudget::NoteFailedLoad( this );
+            }
         }
 
         MyDirectDrawSurface7* surface = GetSurface();

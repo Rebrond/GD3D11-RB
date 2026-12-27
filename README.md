@@ -10,7 +10,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 - Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
   ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
   after `a83df47`.
-- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB3`.
+- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB4`.
 - Tested only with Gothic II NotR 2.6 fix + The Chronicles of Myrtana (release of 2026-12-21). Gothic 1 and the Spacer builds
   are not included.
 
@@ -19,7 +19,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 1. Back up your `Gothic II\system` folder (at least `ddraw.dll`, the `GD3D11` folder and `Autorun`).
 2. Download the latest release zip ([GD3D11-RB.zip](https://github.com/Rebrond/GD3D11-RB/releases/latest/download/GD3D11-RB.zip),
    always the newest version) and copy the content of its `system` folder into the game's `system` folder
-   (overwrite when asked). This installs the renderer and two Union plugins (see below).
+   (overwrite when asked). This installs the renderer and three Union plugins (see below).
 3. Optional: copy the plugins you want from `Optional Plugins\Autorun` into `system\Autorun` and their `.ini` files
    into `system`. `Optional Plugins\README_EN.txt` describes each one.
 
@@ -77,6 +77,8 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
 - **Quicksave crash** with `AtmosphericScattering=0` (RB3): the save thumbnail drew the engine sky outside the normal
   world render, so the engine polygon clipping pools were never reset and overflowed. The pools are now reset before
   the engine sky is drawn. Inherited from SK9. Found and fixed by **kwasowsky**.
+- **ShadowmapSize in Ctrl+F11** (RB4): the list stored the position in the list instead of the size, so every choice
+  became 512.
 
 ### Performance
 - **MT1**: bone matrices of animated models are computed once per frame and shared by the main and shadow passes.
@@ -85,6 +87,19 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
   variants: mods have thousands, the engine walked the whole chain on every draw); +3-6 FPS in The Chronicles of Myrtana towns.
 - **OcclusionFix** (`[OcclusionFix]`): fixes for the hardware occlusion culling (hidden objects still cast sun
   shadows, fewer pop-ins). Occlusion culling itself stays off by default, as in SK9.
+
+### Performance options (RB4, Ctrl+F11 → "Performance")
+Each option is applied at once and saved to `UserSettings.ini`.
+- **Batch mobs (instancing)** (on): chests, doors, furniture and other rigid animated objects are drawn in batches
+  like static objects instead of one by one (in our test the mob part of the frame went from 1.5-1.9 ms to 1.0 ms).
+- **NPC fade in/out** (on): NPCs that appear at a distance fade in instead of popping in, and NPCs walking out of range
+  dissolve before the game removes them (also in shadows). Fade-in time and fade-out band are adjustable.
+- **Particle fade at range edge** (on): fire, smoke and other particle effects fade out over the last metres of the
+  effects draw range instead of disappearing at once.
+- **Object fade (experimental)** (off): objects dissolve before their draw distance. Some objects still pop in.
+- **Light shadow budget** (on): at most 2 shadow maps of torches and lamps are drawn per frame (lights never drawn before go first, then the closest); a new light can appear a few frames later.
+- **Texture load budget** (on): texture loading for objects aims at about 4 ms per frame; the rest loads in the next frames, so a new object can appear a few frames later.
+- **Load monitor** (on): after an unusually slow frame the texture budget is halved for the next frame.
 
 ## Included Union plugins
 
@@ -98,6 +113,9 @@ Installed with the `system` folder:
   **Linux / Steam Deck (Proton):** the memory warning is not reliable there (it can show right after the start), so
   set `ShowMemoryWarning=0` in `System\UnionCrashInfo.ini`, or do not install UnionCrashInfo at all
   (delete `UnionCrashInfo.dll` and `UnionCrashInfoHelper.exe` from `System\Autorun\`). The game does not need it.
+- **UnionHighFpsFix** (installed by default since RB4): fixes for more than 60 FPS: deep water damping, slope slides,
+  start speed of jumps and falls, 60 FPS cap in cutscenes (ordinary dialogues are not capped). Mainly for playing above
+  60 FPS. Each fix can be switched off in `System\UnionHighFpsFix.ini`.
 
 ### Optional plugins (not installed by default)
 
@@ -120,7 +138,6 @@ inactive if something differs. More details: `Optional Plugins\README_EN.txt` (P
 | UnionFloorFix | Bit-identical fast rounding for particles, animated textures and flickering lights (about 0.2 ms per frame). | Small gain. |
 | UnionAniTexFix | Remembers texture variant lookups (heads, bodies). | This renderer already does it (`[AniTextureCache]`); only for DX7 or other renderers. |
 | UnionFilePrefetch | Reads the game archives once in the background at start, so Windows keeps them in its file cache: fewer hitches on first sight. | Reads about 2.6 GB from disk at every start; needs free RAM. |
-| UnionHighFpsFix | Fixes for more than 60 FPS: deep water damping, slope slides, start speed of jumps and falls, 60 FPS cap in cutscenes. | Only needed above 60 FPS; tested by a few players so far. |
 
 All plugins write no log or report files by default (`Log=0`, UnionCrashInfo `CrashReports=0`). Sources: [`union_plugins/`](union_plugins).
 

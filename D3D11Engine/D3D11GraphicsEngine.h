@@ -245,6 +245,10 @@ public:
 
     /** Draws the static vobs instanced */
     XRESULT DrawVOBsInstanced();
+    bool DrawMobPackets( std::vector<struct MobPacket>& packets );
+    /** NpcFade: share of pixels discarded by the dither in the following draws (0 = none) */
+    void SetDitherCut( float cut );
+    float GetDitherCut() const { return DitherCut; }  // MobInstancing; false = nothing drawn
 
     /** Set wind props in const buffer */
     void ApplyWindProps( VS_ExConstantBuffer_Wind& buf );
@@ -368,6 +372,10 @@ protected:
     XMFLOAT4X4 Temp2D3DXMatrix[2];
     float2 Temp2Float2[2];
     std::unique_ptr<D3D11VertexBuffer> DynamicInstancingBuffer;
+    std::unique_ptr<D3D11VertexBuffer> MobInstancingBuffer;  // MobInstancing
+public:
+    void ReleaseMobInstancing();  // MobInstancing: world teardown
+protected:
 
     /** Post processing */
     std::unique_ptr<D3D11PfxRenderer> PfxRenderer;
@@ -441,6 +449,9 @@ protected:
 
     /** Constantbuffers for view-distances */
     std::unique_ptr<D3D11ConstantBuffer> InfiniteRangeConstantBuffer;
+    std::unique_ptr<D3D11ConstantBuffer> DitherFadeConstantBuffer;  // NpcFade, pixel shader b6
+    std::unique_ptr<D3D11ConstantBuffer> MobDistanceConstantBuffer;  // EdgeFade, b3 for instanced mobs
+    float DitherCut = 0.0f;
     std::unique_ptr<D3D11ConstantBuffer> OutdoorSmallVobsConstantBuffer;
     std::unique_ptr<D3D11ConstantBuffer> OutdoorVobsConstantBuffer;
 

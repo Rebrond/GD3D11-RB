@@ -2,6 +2,8 @@
 #include <string>
 #include <sstream>
 #include "pch.h"
+#include "MobInstancing.h"
+#include "NpcFade.h"
 #include "OcclusionFix.h"
 #include "SunShadowView.h"
 #include "SunShadowCache.h"
@@ -579,6 +581,9 @@ void GothicAPI::ReloadPlayerVob() {
 }
 /** Resets only the vobs */
 void GothicAPI::ResetVobs() {
+    NpcFade::St().fadeStart.clear();  // NpcFade: world teardown
+    NpcFade::St().removedAt.clear();
+    if ( Engine::GraphicsEngine ) reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine)->ReleaseMobInstancing();  // MobInstancing: world teardown
     SunShadowCache::HardReset();
     SunShadowWatchCached.clear();
     SunShadowWatchHidden.clear();
@@ -1615,6 +1620,19 @@ void GothicAPI::LeaveResourceCriticalSection() {
 /** Called when a VOB got removed from the world */
 void GothicAPI::OnRemovedVob( zCVob* vob, zCWorld* world ) {
     //LogInfo() << "Removing vob: " << vob;
+    if ( vob && vob->GetVobType() == zVOB_TYPE_NSC ) {  // NpcFade: rebuild detection
+        auto& st = NpcFade::St();
+        if ( st.removedAt.size() > 512 || st.fadeStart.size() > 512 ) {
+            const double now = NpcFade::NowMs();
+            for ( auto it = st.removedAt.begin(); it != st.removedAt.end(); )
+                it = now - it->second > NpcFade::kRebuildMs ? st.removedAt.erase( it ) : std::next( it );
+            const double keep = NpcFade::kRebuildMs + NpcFade::Get().fadeMs;
+            for ( auto it = st.fadeStart.begin(); it != st.fadeStart.end(); )
+                it = now - it->second > keep ? st.fadeStart.erase( it ) : std::next( it );
+        }
+        st.removedAt[vob] = NpcFade::NowMs();
+        // a pending fade-in stays: a quick re-add (rebuild) continues it, a real removal lets it expire
+    }
     Engine::GraphicsEngine->OnVobRemovedFromWorld( vob );
 
     auto it = RegisteredVobs.find( vob );
@@ -1942,6 +1960,23 @@ void GothicAPI::OnAddVob( zCVob* vob, zCWorld* world ) {
             // Save worldmatrix to see if this vob changed positions later
             XMStoreFloat4x4( &vi->WorldMatrix, vob->GetWorldMatrixXM() );
 
+            // NpcFade: an NPC inserted far from the player (spawn manager) fades in; a quick remove + re-add of the
+            // same vob (armour/model rebuild, teleport) and inserts near the player (scripts, summons) do not
+            if ( vob->GetVobType() == zVOB_TYPE_NSC && world == oCGame::GetGame()->_zCSession_world ) {
+                auto& st = NpcFade::St();
+                const double now = NpcFade::NowMs();
+                auto rem = st.removedAt.find( vob );
+                const bool rebuilt = rem != st.removedAt.end() && now - rem->second < NpcFade::kRebuildMs;
+                if ( rem != st.removedAt.end() ) st.removedAt.erase( rem );
+                zCVob* player = GetPlayerVob();
+                if ( !rebuilt && player && vob != player ) {
+                    float dist;
+                    XMStoreFloat( &dist, XMVector3Length( vob->GetPositionWorldXM() - player->GetPositionWorldXM() ) );
+                    if ( dist > NpcFade::InsertRange() * NpcFade::kFarInsertShare ) st.fadeStart[vob] = now;
+                    else st.fadeStart.erase( vob );
+                }
+            }
+
             // Check for mainworld
             if ( world == oCGame::GetGame()->_zCSession_world ) {
                 SkeletalMeshVobs.push_back( vi );
@@ -2185,6 +2220,45 @@ void GothicAPI::UpdateSkeletalMeshVobState( SkeletalVobInfo* vi ) {
 }
 
 /** Draws a skeletal mesh-vob */
+// NpcFade: dither cut for this skeletal vob (0 = draw normally)
+static float NpcFadeCut( SkeletalVobInfo* vi ) {
+    const NpcFade::Settings& set = NpcFade::Get();
+    if ( !set.enabled || !vi->Vob || vi->Vob->GetVobType() != zVOB_TYPE_NSC ) return 0.0f;
+    zCVob* player = Engine::GAPI->GetPlayerVob();
+    if ( !player || vi->Vob == player ) return 0.0f;
+    D3D11GraphicsEngine* g = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
+    if ( g->GetRenderingStage() == DES_GHOST ) return 0.0f;
+    auto& st = NpcFade::St();
+    auto it = st.fadeStart.find( vi->Vob );
+    const double now = NpcFade::NowMs();
+    const bool fadingIn = it != st.fadeStart.end();
+    const double since = fadingIn ? now - it->second : 0.0;
+    if ( fadingIn && since > set.fadeMs ) st.fadeStart.erase( it );
+    // same reference point and metric as the engine's removal check, so the fade ends where the NPC is removed
+    zCVob* ref = player;
+    if ( char* cam = static_cast<char*>(NpcFade::AICameraCurrent()) )
+        if ( zCVob* target = *reinterpret_cast<zCVob**>(cam + NpcFade::kAICameraTarget) ) ref = target;
+    XMFLOAT3 d;
+    XMStoreFloat3( &d, vi->Vob->GetPositionWorldXM() - ref->GetPositionWorldXM() );
+    const float dist = NpcFade::EngineDistance( d.x, d.y, d.z );
+    const float a = NpcFade::Alpha( since, fadingIn, dist, NpcFade::RemoveRange(), set.fadeMs, set.fadeBandCm );
+    return 1.0f - a;
+}
+
+struct NpcFadeScope {
+    bool active = false;
+    explicit NpcFadeScope( SkeletalVobInfo* vi ) {
+        const float cut = NpcFadeCut( vi );
+        if ( cut > 0.0f ) {
+            reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine)->SetDitherCut( cut );
+            active = true;
+        }
+    }
+    ~NpcFadeScope() {
+        if ( active ) reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine)->SetDitherCut( 0.0f );
+    }
+};
+
 void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool updateState ) {
     // TODO: Put this into the renderer!!
     D3D11GraphicsEngine* g = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -2198,6 +2272,7 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
     model->SetIsVisible( true );
     if ( !vi->Vob->GetShowVisual() )
         return;
+    NpcFadeScope npcFade( vi );
 
     float4 modelColor;
     if ( Engine::GAPI->GetRendererState().RendererSettings.EnableShadows ) {
@@ -2397,6 +2472,79 @@ void GothicAPI::DrawSkeletalMeshVob( SkeletalVobInfo* vi, float distance, bool u
     RendererState.RendererInfo.FrameDrawnVobs++;
 }
 
+bool GothicAPI::CollectMobInstances( SkeletalVobInfo* vi, std::vector<MobPacket>& out ) {
+    zCModel* model = static_cast<zCModel*>(vi->Vob->GetVisual());
+    SkeletalMeshVisualInfo* visual = static_cast<SkeletalMeshVisualInfo*>(vi->VisualInfo);
+    if ( !model || !visual )
+        return true;  // same as DrawSkeletalMeshVob: nothing to do
+
+    // --- eligibility, no side effects ---
+    if ( !RendererState.RendererSettings.EnableShadows ) return false;  // model colour would come from the ground poly
+    if ( !visual->SkeletalMeshes.empty() || model->GetMeshSoftSkinList()->NumInArray > 0 ) return false;
+    if ( model->GetDrawHandVisualsOnly() ) return false;
+    auto* nodeList = model->GetNodeList();
+    const int numNodes = nodeList->NumInArray;
+    std::map<int, std::vector<MeshVisualInfo*>>& nodeAttachments = vi->NodeAttachments;
+    for ( int i = 0; i < numNodes; i++ ) {
+        zCModelNodeInst* node = nodeList->Array[i];
+        if ( !node->NodeVisual ) continue;
+        auto it = nodeAttachments.find( i );
+        if ( it == nodeAttachments.end() || it->second.empty() || it->second[0]->Visual != node->NodeVisual )
+            return false;  // extraction / visual change: the original path handles it
+        for ( MeshVisualInfo* mvi : it->second ) {
+            if ( !mvi->Visual ) return false;
+            const char* ext = mvi->Visual->GetFileExtension( 0 );
+            if ( ext && _stricmp( ext, ".MMS" ) == 0 ) return false;
+            for ( auto const& itm : mvi->Meshes ) {
+                if ( !itm.first ) return false;  // no material: the original draws it with whatever texture is bound
+                for ( MeshInfo* m : itm.second )
+                    if ( !m || !m->MeshIndexBuffer || !m->MeshVertexBuffer ) return false;
+            }
+        }
+    }
+
+    // --- the engine upkeep of DrawSkeletalMeshVob, in the same order ---
+    model->SetIsVisible( true );
+    if ( !vi->Vob->GetShowVisual() )
+        return true;
+
+    XMMATRIX scale = XMMatrixScalingFromVector( model->GetModelScaleXM() );
+    XMMATRIX world = vi->Vob->GetWorldMatrixXM() * scale;
+    zCCamera::GetCamera()->SetTransformXM( zCCamera::TT_WORLD, world );
+
+    const std::vector<XMFLOAT4X4>& transforms = GetCachedBoneTransforms( vi, model );
+    model->UpdateAttachedVobs();
+    model->UpdateMeshLibTexAniState();
+
+    MobPacket p;
+    p.instance.color = 0xFFFFFFFF;  // shadows on: DrawSkeletalMeshVob uses white too
+    p.instance.windStrenth = 0.0f;
+    p.instance.canBeAffectedByPlayer = 0.0f;
+    p.instance.GP_Slot = 0;
+    const size_t n = transforms.size() < static_cast<size_t>(numNodes) ? transforms.size() : static_cast<size_t>(numNodes);
+    for ( size_t i = 0; i < n; i++ ) {
+        zCModelNodeInst* node = nodeList->Array[i];
+        if ( !node->NodeVisual ) continue;
+        auto it = nodeAttachments.find( static_cast<int>(i) );
+        if ( it == nodeAttachments.end() ) continue;
+        XMStoreFloat4x4( &p.instance.world, world * XMLoadFloat4x4( &transforms[i] ) );
+        for ( MeshVisualInfo* mvi : it->second ) {
+            node->TexAniState.UpdateTexList();
+            for ( auto const& itm : mvi->Meshes ) {
+                zCTexture* texture = itm.first ? itm.first->GetAniTexture() : nullptr;
+                if ( !texture ) continue;  // the original drew these with whatever texture was bound
+                p.texture = texture;
+                for ( MeshInfo* m : itm.second ) {
+                    p.mesh = m;
+                    out.push_back( p );
+                }
+            }
+        }
+    }
+    RendererState.RendererInfo.FrameDrawnVobs++;
+    return true;
+}
+
 void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance, bool updateState ) {
     // TODO: Put this into the renderer!!
     D3D11GraphicsEngine* g = reinterpret_cast<D3D11GraphicsEngine*>(Engine::GraphicsEngine);
@@ -2410,6 +2558,7 @@ void GothicAPI::DrawSkeletalMeshVob_Layered( SkeletalVobInfo* vi, float distance
     model->SetIsVisible( true );
     if ( !vi->Vob->GetShowVisual() )
         return;
+    NpcFadeScope npcFade( vi );
 
     float4 modelColor;
     if ( Engine::GAPI->GetRendererState().RendererSettings.EnableShadows ) {
@@ -2759,6 +2908,14 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
     // Update effects time
     fx->UpdateTime();
 
+    // EdgeFade: effects fade out over FxBand before VisualFXDrawRadius instead of popping
+    float edgeFade = 1.0f;
+    if ( NpcFade::Get().fxFade && source ) {
+        float d;
+        XMStoreFloat( &d, XMVector3Length( source->GetPositionWorldXM() - GetCameraPositionXM() ) );
+        edgeFade = NpcFade::EdgeFade( d, RendererState.RendererSettings.VisualFXDrawRadius, static_cast<float>(NpcFade::Get().fxBandCm) );
+    }
+
     // Maybe create more emitters?
     fx->CheckDependentEmitter();
 
@@ -2865,6 +3022,19 @@ void GothicAPI::DrawParticleFX( zCVob* source, zCParticleFX* fx, ParticleFrameDa
             }
 
             color.w = std::max( color.w, 0.0f );
+
+            if ( edgeFade < 1.0f ) {
+                switch ( fx->GetEmitter()->GetVisAlphaFunc() ) {
+                case zRND_ALPHA_FUNC_ADD:  // additive: less light added
+                    color.x *= edgeFade; color.y *= edgeFade; color.z *= edgeFade; color.w *= edgeFade;
+                    break;
+                case zRND_ALPHA_FUNC_MUL:  // multiply: texture * vertex colour, fading needs a shader change - left as is
+                    break;
+                default:
+                    color.w *= edgeFade;
+                    break;
+                }
+            }
 
             ii.position = p->PositionWS;
             ii.color = color;
@@ -3868,6 +4038,8 @@ static void CVVH_AddNotDrawnVobToList( std::vector<VobInfo*>& target, std::vecto
                 VobInstanceInfo vii;
                 vii.world = it->WorldMatrix;
                 vii.color = it->GroundColor;
+                // EdgeFade: indoor vobs are culled at IndoorVobDrawRadius. Marker for PS_Diffuse (via VS_ExInstancedObj):
+                // canBeAffectedByPlayer stored as -(value + 1); the VS decodes it back for the player influence.
                 vii.windStrenth = 0.0f;
                 vii.canBeAffectedByPlayer = 0;
 
@@ -3876,6 +4048,8 @@ static void CVVH_AddNotDrawnVobToList( std::vector<VobInfo*>& target, std::vecto
                     vii.canBeAffectedByPlayer = (!it->Vob->GetDynColl() ? 1.0f : 0.0f);
                     ProcessVobAnimation( it->Vob, aniMode, vii );
                 }
+                if ( it->IsIndoorVob && NpcFade::Get().vobFade && vii.canBeAffectedByPlayer >= 0.0f )
+                    vii.canBeAffectedByPlayer = -(vii.canBeAffectedByPlayer + 1.0f);
 
                 reinterpret_cast<MeshVisualInfo*>(it->VisualInfo)->Instances.push_back( vii );
                 target.push_back( it );

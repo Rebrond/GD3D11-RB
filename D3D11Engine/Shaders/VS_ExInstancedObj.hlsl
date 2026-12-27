@@ -150,7 +150,9 @@ VS_OUTPUT VSMain( VS_INPUT Input )
 
 #if SHD_INFLUENCE
 	
-    if (Input.InstanceWind.y > 0)
+    // EdgeFade marker: negative = -(value + 1) for indoor vobs, decode for the player influence
+    float playerInfluence = Input.InstanceWind.y < 0 ? -Input.InstanceWind.y - 1.0f : Input.InstanceWind.y;
+    if (playerInfluence > 0)
     {
 		// HERO MOVING BUSHES SHADER
 		position += CalculatePlayerInfluence(playerPos, position, minHeight, maxHeight, Input.InstanceWorldMatrix);
@@ -184,6 +186,7 @@ VS_OUTPUT VSMain( VS_INPUT Input )
     Output.vPosition = mul(float4(worldPos, 1.0), M_ViewProj);
     Output.vTexcoord = Input.vTex1;
     Output.vTexcoord2 = Input.vTex2;
+    if (Input.InstanceWind.y < 0) Output.vTexcoord2 = float2(-100000.0f, 0.0f);  // EdgeFade: indoor marker for PS_Diffuse
     Output.vDiffuse = Input.InstanceColor;
     Output.vNormalVS = mul(Input.vNormal, mul((float3x3)Input.InstanceWorldMatrix, (float3x3)M_View));
     Output.vViewPosition = mul(float4(worldPos, 1.0), M_View);

@@ -236,6 +236,12 @@ ModelHistory* find_history(const void* model, bool create) {
   return reusable->history;
 }
 
+// Frees every history and empties the table (world change, load, exit: game thread, no hook running).
+void free_histories() {
+  for (HistorySlot& slot : table) delete slot.history;
+  std::memset(table, 0, sizeof(table));
+}
+
 using ModelFn = void(__fastcall*)(void* model, void* edx);
 using RingFn = float*(__fastcall*)(const void* model, void* edx, float* out);
 ModelFn advance_anis_original = nullptr;
@@ -518,8 +524,8 @@ extern "C" __declspec(dllexport) void Game_Init() {
 }
 
 extern "C" __declspec(dllexport) void Game_Loop() { if (cutscene_installed) cutscene_tick(); }
-extern "C" __declspec(dllexport) void Game_LoadEnd_NewGame() { if (cutscene_installed) resolve_mod_vars("new game"); }
-extern "C" __declspec(dllexport) void Game_LoadEnd_SaveGame() { if (cutscene_installed) resolve_mod_vars("load"); }
-extern "C" __declspec(dllexport) void Game_LoadEnd_ChangeLevel() { if (cutscene_installed) resolve_mod_vars("world change"); }
+extern "C" __declspec(dllexport) void Game_LoadEnd_NewGame() { free_histories(); if (cutscene_installed) resolve_mod_vars("new game"); }
+extern "C" __declspec(dllexport) void Game_LoadEnd_SaveGame() { free_histories(); if (cutscene_installed) resolve_mod_vars("load"); }
+extern "C" __declspec(dllexport) void Game_LoadEnd_ChangeLevel() { free_histories(); if (cutscene_installed) resolve_mod_vars("world change"); }
 extern "C" __declspec(dllexport) void Game_SaveEnd() { report("save"); }
-extern "C" __declspec(dllexport) void Game_Exit() { report("exit"); }
+extern "C" __declspec(dllexport) void Game_Exit() { report("exit"); free_histories(); }
