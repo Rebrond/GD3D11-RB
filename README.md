@@ -112,9 +112,12 @@ Installed with the `system` folder:
   close to running out of memory, an orange warning appears in the top-right corner so you can save in time
   (`ShowMemoryWarning=1`). Off by default: crash reports (`CrashReports=0`), the always-on memory numbers
   (`ShowMemoryMeter=0`) and the memory log file (`MemoryLogMs=0`).
-  **Linux / Steam Deck (Proton):** the memory warning is not reliable there (it can show right after the start), so
-  set `ShowMemoryWarning=0` in `System\UnionCrashInfo.ini`, or do not install UnionCrashInfo at all
-  (delete `UnionCrashInfo.dll` and `UnionCrashInfoHelper.exe` from `System\Autorun\`). The game does not need it.
+  **Linux / Steam Deck (Proton):** since the 2026-12-28 update of the RB5 package the plugin turns itself off there
+  (crash reports too): its memory measurement made the game stutter and gave wrong values. `RunOnWine=1` in
+  `System\UnionCrashInfo.ini` runs it anyway (not recommended). With an older package, or if it still runs, delete
+  `UnionCrashInfo.dll` and `UnionCrashInfoHelper.exe` from `System\Autorun\` (setting options to 0 there does not
+  stop the measurement). The game does not need it. Since that update, with all four options above set to 0 the
+  plugin does nothing.
 - **UnionHighFpsFix** (installed by default since RB4): fixes for more than 60 FPS: deep water damping, slope slides,
   start speed of jumps and falls, 60 FPS cap in cutscenes (ordinary dialogues are not capped). Mainly for playing above
   60 FPS. Each fix can be switched off in `System\UnionHighFpsFix.ini`.

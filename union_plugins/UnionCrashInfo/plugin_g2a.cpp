@@ -5,6 +5,7 @@ using std::min;
 using std::max;
 
 #include <ZenGin/zGothicAPI.h>
+#include <climits>
 #include <cstring>
 #include <cstddef>
 #include <cstdio>
@@ -294,6 +295,19 @@ void log_start_error(const char* stage, DWORD code) noexcept {
   } catch (...) {}
 }
 
+bool running_on_wine() {
+  if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+    if (GetProcAddress(ntdll, "wine_get_version")) return true;
+  // Heuristic fallback when the export is hidden: Wine/Proton prefixes have this key, Windows normally
+  // does not (a stale or imported key would turn the plugin off; RunOnWine=1 overrides).
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Wine", 0, KEY_READ, &key) == ERROR_SUCCESS) {
+    RegCloseKey(key);
+    return true;
+  }
+  return false;
+}
+
 void start_helper() {
   if (attempted_start) return;
   attempted_start = true;
@@ -310,6 +324,13 @@ void start_helper() {
   wait_ms = option(L"CrashWaitMs", 15000, 1000, 120000);
   show_memory_warning = option(L"ShowMemoryWarning", 1, 0, 1) == 1;
   show_memory_meter = option(L"ShowMemoryMeter", 0, 0, 1) == 1;
+  const bool crash_reports = option(L"CrashReports", 0, 0, 1) == 1;
+  const bool memory_log = option(L"MemoryLogMs", 0, 0, INT_MAX) != 0;
+  // Nothing uses the helper's measurements: do not start it (it samples the game every second).
+  if (!crash_reports && !show_memory_warning && !show_memory_meter && !memory_log) return;
+  // Under Wine/Proton each remote memory query is answered inside the game process, so the
+  // helper's address-space scan makes the game stutter, and the values are unreliable there.
+  if (running_on_wine() && option(L"RunOnWine", 0, 0, 1) != 1) return;
   const auto helper = dll_dir / L"UnionCrashInfoHelper.exe";
   if (GetFileAttributesW(helper.c_str()) == INVALID_FILE_ATTRIBUTES) {
     log_start_error("helper missing", GetLastError());
@@ -363,7 +384,8 @@ void start_helper() {
     const DWORD ready = WaitForMultipleObjects(2, waits, FALSE, 2000);
     if (ready == WAIT_OBJECT_0) {
       DeleteFileW((system_dir / L"UnionCrashInfo_start_error.txt").c_str());
-      prior_filter = SetUnhandledExceptionFilter(on_crash);
+      // The crash handler only matters when reports are written.
+      if (crash_reports) prior_filter = SetUnhandledExceptionFilter(on_crash);
     } else {
       DWORD failure = ready == WAIT_TIMEOUT ? WAIT_TIMEOUT : GetLastError();
       if (ready == WAIT_OBJECT_0 + 1) GetExitCodeProcess(helper_process, &failure);

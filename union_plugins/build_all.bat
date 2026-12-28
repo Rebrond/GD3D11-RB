@@ -19,7 +19,7 @@ for %%P in (UnionWaynetFix UnionAniTexFix UnionFloorFix UnionWayBoxFix UnionSpaw
 cl %CLF% "%ROOT%0UnionStackReserveFix\plugin.cpp" kernel32.lib /Fe:0UnionStackReserveFix.dll /link /MACHINE:X86 || goto :fail
 if not defined GOTHIC_API (echo GOTHIC_API not set: UnionCrashInfo skipped & goto :done)
 cl /nologo /c /std:c++17 /utf-8 /EHsc /W4 /MT /D__G2A /DPSAPI_VERSION=2 /d1trimfile:%ROOT% /I"%GOTHIC_API%" /I"%GOTHIC_API%\ZenGin\Gothic_UserAPI" "%ROOT%UnionCrashInfo\plugin_g2a.cpp" "%GOTHIC_API%\ZenGin\zGothicAPI.cpp" || goto :fail
-link /nologo /DLL /MACHINE:X86 /LIBPATH:"%GOTHIC_API%" /OUT:UnionCrashInfo.dll plugin_g2a.obj zGothicAPI.obj "%GOTHIC_API%\ZenGin\Shw32.lib" kernel32.lib user32.lib || goto :fail
+link /nologo /DLL /MACHINE:X86 /LIBPATH:"%GOTHIC_API%" /OUT:UnionCrashInfo.dll plugin_g2a.obj zGothicAPI.obj "%GOTHIC_API%\ZenGin\Shw32.lib" kernel32.lib user32.lib advapi32.lib || goto :fail
 cl /nologo /std:c++17 /utf-8 /EHsc /W4 /MT /DPSAPI_VERSION=2 /d1trimfile:%ROOT% /Fe:UnionCrashInfoHelper.exe "%ROOT%UnionCrashInfo\helper.cpp" dbghelp.lib kernel32.lib /link /LARGEADDRESSAWARE || goto :fail
 :done
 del /q *.obj *.exp *.lib 2>nul
