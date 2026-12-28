@@ -33,5 +33,6 @@ This file marks the modifications as required by the GNU GPL v3, section 5a. Eve
 | 2026-12-27 | RB4 | Ctrl+F11 ShadowmapSize: enum with explicit sizes (the list stored indices 0-5, clamped to 512) |
 | 2026-12-27 | RB4 | Memory: MobInstancing scratch lists and instance buffer released on world change; version label 17.8-rev'SK9-RB4 |
 | 2026-12-27 | RB4 | UnionHighFpsFix installed by default; velocity histories freed on every load, world change and exit |
+| 2026-12-28 | RB5 | Fog zones: the zone fog weight comes from the camera position in the zone (zCZoneZFog::ProcessZoneList, eased 1 − GetSkyFadeWeight over zones with overrideColor) instead of the length of the engine override colour, which is in the 0-255 range and so always gave full weight at the zone edge; fog colour, density, height and distance blend with it; Spacer build unchanged; version label 17.8-rev'SK9-RB5. Reported, narrowed down and tested by ManiejTC and HRY |
 
 The Union plugins in `union_plugins/` and the documents `README.md`, `CHANGES.md`, `THIRD_PARTY_NOTICES.md` were added on 2026-12-22; the original README is now `docs/README_upstream.md`.

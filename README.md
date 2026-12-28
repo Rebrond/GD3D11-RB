@@ -10,7 +10,7 @@ and on sun shadows. A few Union plugins with memory and performance fixes come w
 - Base: [SaiyansKing/GD3D11](https://github.com/SaiyansKing/GD3D11), version **17.8-rev.SK9**, commit `a83df47`
   ("Update version", 2025-12-26). The full upstream history is kept in this repository; our changes are the commits
   after `a83df47`.
-- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB4`.
+- The version label in the top-left corner of the game reads `17.8-rev'SK9-RB5`.
 - Tested only with Gothic II NotR 2.6 fix + The Chronicles of Myrtana (release of 2026-12-21). Gothic 1 and the Spacer builds
   are not included.
 
@@ -79,6 +79,8 @@ The options apply at once and are saved to `system\GD3D11\UserSettings.ini`. Mor
   the engine sky is drawn. Inherited from SK9. Found and fixed by **kwasowsky**.
 - **ShadowmapSize in Ctrl+F11** (RB4): the list stored the position in the list instead of the size, so every choice
   became 512.
+- **Fog zones** (RB5): near fog zones the sky and fog switched abruptly at the zone's edge (most visible in the
+  evening); they now blend in with the position inside the zone.
 
 ### Performance
 - **MT1**: bone matrices of animated models are computed once per frame and shared by the main and shadow passes.

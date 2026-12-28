@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include "FogZoneWeight.h"
 #include "HookedFunctions.h"
 #include "zCPolygon.h"
 #include "Engine.h"
@@ -124,6 +125,11 @@ public:
 
         PatchAddr( 0x006BB643, "\x90" );
         PatchCall( 0x006BB644, reinterpret_cast<DWORD>(&zCSkyController_Outdoor::RenderThunderPolyStrip) );
+
+#ifdef FOGZONE_HOOK
+        // Fog-zone weight from the camera position (see FogZoneWeight.h)
+        DetourAttach( &reinterpret_cast<PVOID&>(FogZoneWeight::Original), FogZoneWeight::Hooked );
+#endif
 #endif
     }
 

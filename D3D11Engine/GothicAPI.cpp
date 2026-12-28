@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "MobInstancing.h"
 #include "NpcFade.h"
+#include "FogZoneWeight.h"
 #include "OcclusionFix.h"
 #include "SunShadowView.h"
 #include "SunShadowCache.h"
@@ -552,6 +553,7 @@ void GothicAPI::RemoveVegetationBox( GVegetationBox* box ) {
 
 /** Resets the object, like at level load */
 void GothicAPI::ResetWorld() {
+    FogZoneWeight::Reset();
     SunShadowCache::HardReset();
     SunShadowWatchCached.clear();
     SunShadowWatchHidden.clear();
@@ -3485,8 +3487,13 @@ FXMVECTOR GothicAPI::GetFogColor() {
         len = 0.5f;
     }
 
-    // Mix these, so the fog won't get black at transitions
-    color = XMVectorLerpV( FogColorMod, color, XMVectorSet( len * 2.0f, len * 2.0f, len * 2.0f, 0 ) );
+    // Mix these by how deep the camera is in the zone, so the colour does not switch at the zone edge
+#ifdef FOGZONE_HOOK
+    const float w = FogZoneWeight::Weight;
+#else
+    const float w = len * 2.0f;
+#endif
+    color = XMVectorLerpV( FogColorMod, color, XMVectorSet( w, w, w, 0 ) );
 
     return color;
 }
@@ -3527,7 +3534,12 @@ float GothicAPI::GetFogOverride() {
         return 0.0f;
     float veclenght;
     XMStoreFloat( &veclenght, XMVector3Length( XMLoadFloat3( &sc->GetOverrideColor() ) ) );
+#ifdef FOGZONE_HOOK
+    (void)veclenght; // the colour is 0..255, its length says nothing about the position in the zone
+    return sc->GetOverrideFlag() ? FogZoneWeight::Weight : 0.0f;
+#else
     return sc->GetOverrideFlag() ? std::min( veclenght, 0.5f ) * 2.0f : 0.0f;
+#endif
 }
 
 /** Draws the inventory */
